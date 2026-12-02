@@ -16,20 +16,42 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'LeaveEase.settings')
 application = get_wsgi_application()
 app = application
 
-# Resilient auto-migration for Vercel serverless deployment:
-# If remote MySQL is unconfigured and fallback /tmp/db.sqlite3 is used,
-# ensure all migrations are applied on cold-start so requests never encounter missing tables.
-if os.environ.get('VERCEL') == '1' and (os.environ.get('DB_HOST', 'localhost') in ('localhost', '127.0.0.1') and not os.environ.get('DATABASE_URL')):
+# Resilient cold-start bootstrap for Vercel serverless deployment:
+# Ensures migrations, default MCA department, and optional initial superuser
+# are initialized cleanly on cold-start whether using remote MySQL or /tmp/db.sqlite3.
+if os.environ.get('VERCEL') == '1':
     try:
-        tmp_db = Path('/tmp/db.sqlite3')
-        if not tmp_db.exists() or tmp_db.stat().st_size == 0:
-            from django.core.management import call_command
+        from django.core.management import call_command
+        from django.db import connection
+
+        existing_tables = connection.introspection.table_names()
+        needs_migrate = 'accounts_user' not in existing_tables or 'accounts_department' not in existing_tables
+        if needs_migrate:
             call_command('migrate', interactive=False)
-            from accounts.models import Department
-            if not Department.objects.exists():
-                Department.objects.create(name='Master of Computer Applications', code='MCA')
+        else:
+            # Check quickly for any newly pushed unapplied migrations
+            from django.db.migrations.executor import MigrationExecutor
+            executor = MigrationExecutor(connection)
+            if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+                call_command('migrate', interactive=False)
+
+        from accounts.models import Department, User
+        if not Department.objects.exists():
+            Department.objects.create(name='Master of Computer Applications', code='MCA')
+
+        su_username = (os.environ.get('DJANGO_SUPERUSER_USERNAME') or '').strip()
+        su_email = (os.environ.get('DJANGO_SUPERUSER_EMAIL') or '').strip()
+        su_password = (os.environ.get('DJANGO_SUPERUSER_PASSWORD') or '').strip()
+        if su_username and su_password and not User.objects.filter(is_superuser=True).exists():
+            User.objects.create_superuser(
+                username=su_username,
+                email=su_email,
+                password=su_password,
+                role=User.Role.HOD,
+                is_password_set=True,
+            )
     except Exception as _init_err:
         import sys
-        sys.stderr.write(f"Vercel auto-migration note: {_init_err}\n")
+        sys.stderr.write(f"Vercel cold-start bootstrap note: {_init_err}\n")
 
 

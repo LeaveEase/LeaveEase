@@ -132,18 +132,23 @@ DATABASES = {
     }
 }
 
-# Support remote DATABASE_URL (PlanetScale, Railway, Aiven, etc.)
+# Support remote DATABASE_URL (Aiven, TiDB Cloud, Railway, PlanetScale, etc.)
 _DATABASE_URL = os.environ.get('DATABASE_URL')
 if _DATABASE_URL:
-    from urllib.parse import urlparse
+    from urllib.parse import parse_qs, unquote, urlparse
     _db_url = urlparse(_DATABASE_URL)
+    _db_query = parse_qs(_db_url.query)
     DATABASES['default']['ENGINE'] = 'django.db.backends.mysql'
-    DATABASES['default']['NAME'] = _db_url.path.lstrip('/')
-    DATABASES['default']['USER'] = _db_url.username or ''
-    DATABASES['default']['PASSWORD'] = _db_url.password or ''
+    DATABASES['default']['NAME'] = unquote(_db_url.path.lstrip('/'))
+    DATABASES['default']['USER'] = unquote(_db_url.username or '')
+    DATABASES['default']['PASSWORD'] = unquote(_db_url.password or '')
     DATABASES['default']['HOST'] = _db_url.hostname or 'localhost'
     if _db_url.port:
         DATABASES['default']['PORT'] = str(_db_url.port)
+    _ssl_mode = (_db_query.get('ssl-mode', _db_query.get('ssl_mode', ['']))[0] or '').upper()
+    _ssl_flag = (_db_query.get('ssl', [''])[0] or '').lower()
+    if _ssl_mode in ('REQUIRED', 'VERIFY_CA', 'VERIFY_IDENTITY') or _ssl_flag in ('1', 'true', 'yes') or os.environ.get('DB_SSL') == '1':
+        DATABASES['default']['OPTIONS']['ssl'] = {'ssl': True}
 elif os.environ.get('USE_SQLITE') == '1' or (os.environ.get('VERCEL') == '1' and os.environ.get('DB_HOST', 'localhost') in ('localhost', '127.0.0.1')):
     # Resilient fallback for local test/dev and serverless preview when remote MySQL host is not configured
     DATABASES = {
@@ -152,6 +157,8 @@ elif os.environ.get('USE_SQLITE') == '1' or (os.environ.get('VERCEL') == '1' and
             'NAME': BASE_DIR / 'db.sqlite3' if os.environ.get('USE_SQLITE') == '1' else '/tmp/db.sqlite3',
         }
     }
+elif os.environ.get('DB_SSL') == '1':
+    DATABASES['default']['OPTIONS']['ssl'] = {'ssl': True}
 
 # ---------------------------------------------------------------------------
 # Custom User Model
@@ -277,6 +284,30 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+    },
+}
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+        },
+    },
+    'loggers': {
+        'accounts': {
+            'handlers': ['console'],
+            'level': 'INFO',
+        },
+        'staff': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+        },
+        'students': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+        },
     },
 }
 
