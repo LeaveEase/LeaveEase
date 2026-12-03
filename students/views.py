@@ -13,7 +13,6 @@ Views for the complete LeaveEase Student Dashboard:
 Plus secure proof document downloads.
 """
 
-import mimetypes
 import os
 import re
 from django.conf import settings
@@ -21,11 +20,12 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.http import FileResponse, Http404, HttpResponseForbidden
+from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 
+from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
 from accounts.models import User
 from leave_management.forms import LeaveApplicationForm
@@ -434,13 +434,10 @@ def student_photo_view(request, pk):
     if not (is_owner or is_assigned_staff or is_hod_or_admin):
         return HttpResponseForbidden('You do not have permission to view this photograph.')
 
-    if not target_profile.profile_photo or not os.path.exists(target_profile.profile_photo.path):
-        raise Http404('Profile photograph not found.')
-
-    mime_type, _ = mimetypes.guess_type(target_profile.profile_photo.path)
-    return FileResponse(
-        open(target_profile.profile_photo.path, 'rb'),
-        content_type=mime_type or 'image/jpeg',
+    return build_protected_file_response(
+        target_profile.profile_photo,
+        default_mime='image/jpeg',
+        not_found_message='Profile photograph not found.',
     )
 
 
@@ -470,13 +467,10 @@ def download_document(request, pk):
     if not is_authorized:
         return HttpResponseForbidden('You do not have permission to download this document.')
 
-    if not document.file or not os.path.exists(document.file.path):
-        raise Http404('The requested file was not found on the server.')
-
-    mime_type, _ = mimetypes.guess_type(document.file.path)
-    return FileResponse(
-        open(document.file.path, 'rb'),
-        content_type=mime_type or 'application/octet-stream',
+    return build_protected_file_response(
+        document.file,
+        default_mime='application/octet-stream',
+        not_found_message='The requested file was not found on the server.',
         as_attachment=True,
-        filename=document.file_name or os.path.basename(document.file.name)
+        filename=document.file_name or os.path.basename(document.file.name or ''),
     )

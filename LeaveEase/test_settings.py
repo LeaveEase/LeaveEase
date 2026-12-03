@@ -25,6 +25,12 @@ DATABASES = {
 }
 
 # Isolated temporary directory for file uploads during tests
+STORAGES = {
+    **STORAGES,
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+}
 _TEST_MEDIA_ROOT = tempfile.mkdtemp(prefix='leaveease_test_media_')
 MEDIA_ROOT = _TEST_MEDIA_ROOT
 

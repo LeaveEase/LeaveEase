@@ -4,10 +4,18 @@ core/tests.py
 Automated test suite for LeaveEase public website pages, branding, and contact forms.
 """
 
+import io
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from django.core.files.base import ContentFile
+from django.http import Http404
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from core.models import ContactMessage
+from LeaveEase.storage import SupabaseStorage, build_protected_file_response
 
 User = get_user_model()
 
@@ -160,3 +168,94 @@ class PublicWebsiteTests(TestCase):
         fav_resp = self.client.get('/favicon.ico')
         self.assertEqual(fav_resp.status_code, 302)
         self.assertIn('/static/images/asm_logo.png', fav_resp['Location'])
+
+
+class _MockHTTPResponse:
+    def __init__(self, status=200, body=b'', headers=None):
+        self.status = status
+        self._body = body
+        self.headers = headers or {'Content-Length': str(len(body))}
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class SupabaseStorageTests(TestCase):
+    """Verify private SupabaseStorage backend and storage-agnostic response helpers."""
+
+    def setUp(self):
+        self.storage = SupabaseStorage(
+            supabase_url='https://example.supabase.co',
+            service_key='service-role-test-key',
+            bucket='leaveease-media',
+        )
+
+    @patch('LeaveEase.storage.urlopen')
+    def test_save_auto_creates_private_bucket_on_missing_bucket(self, mock_urlopen):
+        missing_bucket_err = HTTPError(
+            url='https://example.supabase.co/storage/v1/object/leaveease-media/a.jpg',
+            code=400,
+            msg='Bad Request',
+            hdrs=None,
+            fp=io.BytesIO(b'{"message":"Bucket not found"}'),
+        )
+        mock_urlopen.side_effect = [
+            missing_bucket_err,
+            _MockHTTPResponse(status=200, body=b'{"name":"leaveease-media"}'),
+            _MockHTTPResponse(status=200, body=b'{"Key":"leaveease-media/a.jpg"}'),
+        ]
+
+        saved_name = self.storage._save('profile_photos\\students\\a.jpg', ContentFile(b'imgbytes'))
+        self.assertEqual(saved_name, 'profile_photos/students/a.jpg')
+        self.assertEqual(mock_urlopen.call_count, 3)
+
+    @patch('LeaveEase.storage.urlopen')
+    def test_exists_open_and_delete(self, mock_urlopen):
+        not_found = HTTPError(
+            url='https://example.supabase.co/storage/v1/object/leaveease-media/missing.pdf',
+            code=404,
+            msg='Not Found',
+            hdrs=None,
+            fp=io.BytesIO(b'{}'),
+        )
+        mock_urlopen.side_effect = [
+            not_found,
+            _MockHTTPResponse(status=200),
+            _MockHTTPResponse(status=200, body=b'%PDF-1.4 sample'),
+            _MockHTTPResponse(status=200, body=b'[]'),
+        ]
+
+        self.assertFalse(self.storage.exists('missing.pdf'))
+        self.assertTrue(self.storage.exists('leave_documents/sample.pdf'))
+        opened = self.storage._open('leave_documents/sample.pdf')
+        self.assertEqual(opened.read(), b'%PDF-1.4 sample')
+        self.storage.delete('leave_documents/sample.pdf')
+
+    def test_build_protected_file_response_uses_storage_api_not_local_path(self):
+        fake_field = SimpleNamespace(
+            name='profile_photos/students/test.jpg',
+            storage=self.storage,
+            open=lambda mode='rb': ContentFile(b'jpeg-bytes', name='test.jpg'),
+        )
+        with patch.object(self.storage, 'exists', return_value=True):
+            resp = build_protected_file_response(
+                fake_field,
+                default_mime='image/jpeg',
+                not_found_message='Missing',
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp['Content-Type'], 'image/jpeg')
+
+        with patch.object(self.storage, 'exists', return_value=False):
+            with self.assertRaises(Http404):
+                build_protected_file_response(
+                    fake_field,
+                    default_mime='image/jpeg',
+                    not_found_message='Missing',
+                )

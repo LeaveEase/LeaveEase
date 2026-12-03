@@ -273,30 +273,57 @@ STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# WhiteNoise configuration
+# WhiteNoise & Private Media Storage configuration
 WHITENOISE_USE_FINDERS = True
 WHITENOISE_MANIFEST_STRICT = False
+
+_SUPABASE_STORAGE_ENABLED = bool(
+    (
+        os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '').strip()
+        or os.environ.get('SUPABASE_SECRET_KEY', '').strip()
+    )
+    and (
+        os.environ.get('SUPABASE_URL', '').strip()
+        or 'pooler.supabase.com' in os.environ.get('DATABASE_URL', '')
+    )
+)
+
+_DEFAULT_STORAGE_BACKEND = (
+    "LeaveEase.storage.SupabaseStorage"
+    if _SUPABASE_STORAGE_ENABLED
+    else "django.core.files.storage.FileSystemStorage"
+)
+
+STORAGES = {
+    "default": {
+        "BACKEND": _DEFAULT_STORAGE_BACKEND,
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
 
 # Serve compressed static files with WhiteNoise in production if available
 try:
     import whitenoise  # noqa: F401
-    STORAGES = {
-        "default": {
-            "BACKEND": "django.core.files.storage.FileSystemStorage",
-        },
-        "staticfiles": {
-            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-        },
+    STORAGES["staticfiles"] = {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     }
 except ImportError:
     pass
 
 # ---------------------------------------------------------------------------
-# Media files (User uploads — leave documents)
+# Media files (User uploads — leave documents & profile photos)
 # ---------------------------------------------------------------------------
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+# Vercel serverless filesystem is read-only under /var/task; fall back to /tmp/media
+# when Supabase Storage credentials are not yet configured.
+MEDIA_ROOT = (
+    Path('/tmp/media')
+    if (os.environ.get('VERCEL') == '1' and not _SUPABASE_STORAGE_ENABLED)
+    else BASE_DIR / 'media'
+)
 
 # ---------------------------------------------------------------------------
 # File upload settings
@@ -381,6 +408,9 @@ if 'test' in sys.argv and not os.environ.get('TEST_USE_MYSQL'):
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': ':memory:',
         }
+    }
+    STORAGES["default"] = {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
     }
     _TEST_MEDIA_ROOT = tempfile.mkdtemp(prefix='leaveease_test_media_')
     MEDIA_ROOT = Path(_TEST_MEDIA_ROOT)

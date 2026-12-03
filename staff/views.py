@@ -13,7 +13,6 @@ Implements the complete Mentor Dashboard:
 7. Individual Student Profile Details
 """
 
-import mimetypes
 import os
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -21,9 +20,10 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import FileResponse, Http404, HttpResponseForbidden
+from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 
+from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
 from accounts.forms import CONFIGURED_ACADEMIC_YEARS, CONFIGURED_BATCHES, CONFIGURED_CLASS_DIVISIONS
 from accounts.models import Department, EmailOTP, StaffRegistrationRequest, User
@@ -466,15 +466,12 @@ def download_document(request, pk):
     if not is_authorized:
         return HttpResponseForbidden('You do not have permission to view or download this document.')
 
-    if not document.file or not os.path.exists(document.file.path):
-        raise Http404('The requested file was not found on the server.')
-
-    mime_type, _ = mimetypes.guess_type(document.file.path)
-    return FileResponse(
-        open(document.file.path, 'rb'),
-        content_type=mime_type or 'application/octet-stream',
-        as_attachment=False,  # Can preview inline in browser
-        filename=document.file_name or os.path.basename(document.file.name)
+    return build_protected_file_response(
+        document.file,
+        default_mime='application/octet-stream',
+        not_found_message='The requested file was not found on the server.',
+        as_attachment=False,
+        filename=document.file_name or os.path.basename(document.file.name or ''),
     )
 
 
@@ -1479,13 +1476,10 @@ def hod_staff_lifecycle(request, pk, action):
 def staff_photo_view(request, pk):
     """Protected staff profile photograph endpoint for authenticated institutional users."""
     staff_profile = get_object_or_404(StaffProfile, pk=pk)
-    if not staff_profile.profile_photo or not os.path.exists(staff_profile.profile_photo.path):
-        raise Http404('Staff photograph not found.')
-
-    mime_type, _ = mimetypes.guess_type(staff_profile.profile_photo.path)
-    return FileResponse(
-        open(staff_profile.profile_photo.path, 'rb'),
-        content_type=mime_type or 'image/jpeg',
+    return build_protected_file_response(
+        staff_profile.profile_photo,
+        default_mime='image/jpeg',
+        not_found_message='Staff photograph not found.',
     )
 
 

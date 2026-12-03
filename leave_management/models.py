@@ -211,12 +211,11 @@ class Approval(models.Model):
 @receiver(post_delete, sender=LeaveDocument)
 def auto_delete_file_on_document_delete(sender, instance, **kwargs):
     """
-    Deletes physical file from media storage when corresponding LeaveDocument is deleted.
-    Guarantees no orphan or unreferenced files remain on disk.
+    Deletes physical file from active media storage when corresponding LeaveDocument
+    is deleted. Works seamlessly for both local FileSystemStorage and SupabaseStorage.
     """
-    if instance.file:
+    if instance.file and instance.file.name:
         try:
-            if instance.file.path and os.path.isfile(instance.file.path):
-                os.remove(instance.file.path)
+            instance.file.storage.delete(instance.file.name)
         except Exception:
             pass
