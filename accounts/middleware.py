@@ -32,13 +32,21 @@ class MandatoryPasswordUpdateMiddleware:
         '/media/',
     )
 
+    ASSET_PATH_PREFIXES = (
+        '/static/',
+        '/media/',
+        '/favicon.ico',
+    )
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.user.is_authenticated:
-            current_path = request.path
+        current_path = request.path
+        if any(current_path.startswith(prefix) for prefix in self.ASSET_PATH_PREFIXES):
+            return self.get_response(request)
 
+        if request.user.is_authenticated:
             # Block deactivated or deleted users immediately (including students deactivated mid-session)
             if getattr(request.user, 'is_deleted', False) or (
                 not request.user.is_active
@@ -48,8 +56,12 @@ class MandatoryPasswordUpdateMiddleware:
                 messages.error(request, "Your account is inactive or removed. Please contact the administrator.")
                 return redirect('accounts:login')
 
-            # Block staff accounts whose registration is not approved or inactive
-            if not request.user.is_superuser and request.user.role in ('MENTOR', 'CLASS_TEACHER', 'HOD'):
+            # Skip extra StaffRegistrationRequest query on lightweight photo fetches
+            if (
+                not current_path.startswith(('/students/photo/', '/staff/photo/'))
+                and not request.user.is_superuser
+                and request.user.role in ('MENTOR', 'CLASS_TEACHER', 'HOD')
+            ):
                 if not request.user.is_active or is_unapproved_staff_user(request.user):
                     logout(request)
                     messages.error(request, "Your staff account is not approved for access.")

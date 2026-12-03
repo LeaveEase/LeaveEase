@@ -72,10 +72,13 @@ class SupabaseStorage(Storage):
         self._bucket_checked = False
 
     def _auth_headers(self, extra=None):
+        # Supabase new opaque secret keys (`sb_secret_...`) are NOT JWTs and must be
+        # passed via `apikey` only; legacy JWT service_role keys (`eyJ...`) accept Bearer too.
         headers = {
-            'Authorization': f'Bearer {self.service_key}',
             'apikey': self.service_key,
         }
+        if self.service_key.count('.') == 2:
+            headers['Authorization'] = f'Bearer {self.service_key}'
         if extra:
             headers.update(extra)
         return headers
@@ -195,30 +198,26 @@ def build_protected_file_response(
     not_found_message: str,
     as_attachment: bool = False,
     filename: str | None = None,
+    cache_max_age: int = 0,
 ) -> FileResponse:
     """
     Stream a Django FieldFile/ImageFieldFile through FileResponse using Django's active
-    Storage API (works identically on local FileSystemStorage and remote SupabaseStorage).
+    Storage API in a single open() call (avoids a duplicate HEAD round-trip).
     """
     if not field_file or not field_file.name:
-        raise Http404(not_found_message)
-
-    try:
-        exists = field_file.storage.exists(field_file.name)
-    except Exception as exc:
-        raise Http404(not_found_message) from exc
-
-    if not exists:
         raise Http404(not_found_message)
 
     mime_type, _ = mimetypes.guess_type(field_file.name)
     try:
         file_handle = field_file.open('rb')
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, OSError) as exc:
         raise Http404(not_found_message) from exc
 
     kwargs = {'content_type': mime_type or default_mime}
     if filename is not None:
         kwargs['as_attachment'] = as_attachment
         kwargs['filename'] = filename
-    return FileResponse(file_handle, **kwargs)
+    response = FileResponse(file_handle, **kwargs)
+    if cache_max_age > 0:
+        response['Cache-Control'] = f'private, max-age={cache_max_age}'
+    return response

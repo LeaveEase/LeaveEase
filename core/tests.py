@@ -237,25 +237,51 @@ class SupabaseStorageTests(TestCase):
         self.assertEqual(opened.read(), b'%PDF-1.4 sample')
         self.storage.delete('leave_documents/sample.pdf')
 
+    def test_auth_headers_omit_bearer_for_opaque_sb_secret_keys(self):
+        opaque_storage = SupabaseStorage(
+            supabase_url='https://example.supabase.co',
+            service_key='sb_secret_opaque_key_without_jwt_dots',
+            bucket='leaveease-media',
+        )
+        opaque_headers = opaque_storage._auth_headers()
+        self.assertEqual(opaque_headers['apikey'], 'sb_secret_opaque_key_without_jwt_dots')
+        self.assertNotIn('Authorization', opaque_headers)
+
+        jwt_storage = SupabaseStorage(
+            supabase_url='https://example.supabase.co',
+            service_key='eyJhbGciOiJIUzI1NiJ9.payload.sig',
+            bucket='leaveease-media',
+        )
+        jwt_headers = jwt_storage._auth_headers()
+        self.assertEqual(jwt_headers['Authorization'], 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig')
+
     def test_build_protected_file_response_uses_storage_api_not_local_path(self):
         fake_field = SimpleNamespace(
             name='profile_photos/students/test.jpg',
             storage=self.storage,
             open=lambda mode='rb': ContentFile(b'jpeg-bytes', name='test.jpg'),
         )
-        with patch.object(self.storage, 'exists', return_value=True):
-            resp = build_protected_file_response(
-                fake_field,
+        resp = build_protected_file_response(
+            fake_field,
+            default_mime='image/jpeg',
+            not_found_message='Missing',
+            cache_max_age=3600,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'image/jpeg')
+        self.assertEqual(resp['Cache-Control'], 'private, max-age=3600')
+
+        def _raise_missing(mode='rb'):
+            raise FileNotFoundError('missing')
+
+        missing_field = SimpleNamespace(
+            name='profile_photos/students/missing.jpg',
+            storage=self.storage,
+            open=_raise_missing,
+        )
+        with self.assertRaises(Http404):
+            build_protected_file_response(
+                missing_field,
                 default_mime='image/jpeg',
                 not_found_message='Missing',
             )
-            self.assertEqual(resp.status_code, 200)
-            self.assertEqual(resp['Content-Type'], 'image/jpeg')
-
-        with patch.object(self.storage, 'exists', return_value=False):
-            with self.assertRaises(Http404):
-                build_protected_file_response(
-                    fake_field,
-                    default_mime='image/jpeg',
-                    not_found_message='Missing',
-                )

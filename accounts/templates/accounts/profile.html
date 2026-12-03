@@ -14,7 +14,7 @@
         <div class="profile-hero__identity">
             <div class="profile-avatar--passport">
                 {% if profile and profile.profile_photo %}
-                    <img src="{% url 'staff:staff_photo' profile.pk %}" alt="Profile Photograph">
+                    <img src="{% url 'staff:staff_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Profile Photograph">
                 {% else %}
                     {{ user.first_name|slice:":1"|default:"U"|upper }}{{ user.last_name|slice:":1"|default:""|upper }}
                 {% endif %}
@@ -74,7 +74,7 @@
         <div class="profile-photo-panel">
             <div class="profile-avatar--passport">
                 {% if profile.profile_photo %}
-                    <img src="{% url 'staff:staff_photo' profile.pk %}" alt="Current Staff Photograph">
+                    <img src="{% url 'staff:staff_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Current Staff Photograph">
                 {% else %}
                     {{ user.first_name|slice:":1"|default:"U"|upper }}{{ user.last_name|slice:":1"|default:""|upper }}
                 {% endif %}

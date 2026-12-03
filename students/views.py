@@ -20,6 +20,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Count, Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -43,7 +44,11 @@ from students.services import calculate_student_profile_completion
 def _get_student_profile_or_redirect(request):
     """Retrieves authenticated student profile or redirects if incomplete."""
     try:
-        return request.user.student_profile
+        return (
+            StudentProfile.objects
+            .select_related('user', 'department', 'mentor', 'class_teacher', 'attendance_record')
+            .get(user=request.user)
+        )
     except (AttributeError, StudentProfile.DoesNotExist):
         return None
 
@@ -65,15 +70,22 @@ def student_dashboard_overview(request):
         return redirect('accounts:profile')
 
     applications = profile.leave_applications.all()
-    total_count = applications.count()
-    pending_count = applications.filter(status__in=[
-        LeaveApplication.Status.PENDING_MENTOR,
-        LeaveApplication.Status.PENDING_TEACHER,
-        LeaveApplication.Status.PENDING_HOD,
-    ]).count()
-    approved_count = applications.filter(status=LeaveApplication.Status.APPROVED).count()
-    rejected_count = applications.filter(status=LeaveApplication.Status.REJECTED).count()
-    recent_applications = applications.order_by('-created_at')[:5]
+    counts = applications.aggregate(
+        total_count=Count('id'),
+        pending_count=Count(
+            'id',
+            filter=Q(
+                status__in=[
+                    LeaveApplication.Status.PENDING_MENTOR,
+                    LeaveApplication.Status.PENDING_TEACHER,
+                    LeaveApplication.Status.PENDING_HOD,
+                ]
+            ),
+        ),
+        approved_count=Count('id', filter=Q(status=LeaveApplication.Status.APPROVED)),
+        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED)),
+    )
+    recent_applications = list(applications.order_by('-created_at')[:5])
 
     attendance = getattr(profile, 'attendance_record', None)
     completion_summary = calculate_student_profile_completion(profile)
@@ -81,10 +93,10 @@ def student_dashboard_overview(request):
     context = {
         'active_section': 'overview',
         'profile': profile,
-        'total_count': total_count,
-        'pending_count': pending_count,
-        'approved_count': approved_count,
-        'rejected_count': rejected_count,
+        'total_count': counts['total_count'] or 0,
+        'pending_count': counts['pending_count'] or 0,
+        'approved_count': counts['approved_count'] or 0,
+        'rejected_count': counts['rejected_count'] or 0,
         'recent_applications': recent_applications,
         'attendance': attendance,
         'completion_summary': completion_summary,
@@ -438,6 +450,7 @@ def student_photo_view(request, pk):
         target_profile.profile_photo,
         default_mime='image/jpeg',
         not_found_message='Profile photograph not found.',
+        cache_max_age=3600,
     )
 
 

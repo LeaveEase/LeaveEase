@@ -388,12 +388,36 @@ class ProfileAndAdminTests(TestCase):
         unassigned_resp = self.client.get(f'/students/photo/{self.student_profile.pk}/')
         self.assertEqual(unassigned_resp.status_code, 403)
 
-        # Assigned mentor CAN view Arpit's photo
+        # Assigned mentor CAN view Arpit's photo (with private browser caching)
         self.client.logout()
         self.client.login(username='mentor_leena', password='Password@123')
         assigned_resp = self.client.get(f'/students/photo/{self.student_profile.pk}/')
         self.assertEqual(assigned_resp.status_code, 200)
+        self.assertEqual(assigned_resp.get('Cache-Control'), 'private, max-age=3600')
         assigned_resp.close()
+
+        # Assigned Class Teacher sees photo on detail page and can fetch it
+        self.client.logout()
+        self.client.login(username='teacher_shivani', password='Password@123')
+        ct_detail = self.client.get(f'/staff/teacher/students/{self.student_profile.pk}/')
+        self.assertEqual(ct_detail.status_code, 200)
+        self.assertContains(ct_detail, f'/students/photo/{self.student_profile.pk}/')
+        ct_photo = self.client.get(f'/students/photo/{self.student_profile.pk}/')
+        self.assertEqual(ct_photo.status_code, 200)
+        ct_photo.close()
+
+        # HOD can view student's photo and student sees it after logout/login
+        self.client.logout()
+        self.client.login(username='hod_mca', password='Password@123')
+        hod_photo = self.client.get(f'/students/photo/{self.student_profile.pk}/')
+        self.assertEqual(hod_photo.status_code, 200)
+        hod_photo.close()
+
+        self.client.logout()
+        self.client.login(username='arpit@asmedu.org', password='Password@123')
+        relogin_prof = self.client.get('/students/profile/')
+        self.assertEqual(relogin_prof.status_code, 200)
+        self.assertContains(relogin_prof, f'/students/photo/{self.student_profile.pk}/')
 
     def test_05_completion_calculation_and_non_blocking_dashboard(self):
         summary_initial = calculate_student_profile_completion(self.student_profile)

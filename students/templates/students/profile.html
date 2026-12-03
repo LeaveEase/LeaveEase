@@ -10,7 +10,7 @@
         <div class="profile-hero__identity">
             <div class="profile-avatar--passport">
                 {% if profile.profile_photo %}
-                    <img src="{% url 'students:student_photo' profile.pk %}" alt="Passport Photograph of {{ profile.user.get_full_name|default:profile.roll_number }}">
+                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Passport Photograph of {{ profile.user.get_full_name|default:profile.roll_number }}">
                 {% else %}
                     {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
                 {% endif %}
@@ -106,7 +106,7 @@
         <div class="profile-photo-panel">
             <div class="profile-avatar--passport">
                 {% if profile.profile_photo %}
-                    <img src="{% url 'students:student_photo' profile.pk %}" alt="Current Passport Photograph">
+                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Current Passport Photograph">
                 {% else %}
                     {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
                 {% endif %}
@@ -656,7 +656,7 @@
     <div class="profile-photo-panel">
         <div class="profile-avatar--passport">
             {% if profile.profile_photo %}
-                <img src="{% url 'students:student_photo' profile.pk %}" alt="Passport Photograph">
+                <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Passport Photograph">
             {% else %}
                 {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
             {% endif %}

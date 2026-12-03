@@ -83,29 +83,32 @@ def mentor_overview(request):
     Displays metrics for assigned students, pending review counts, and recent requests.
     """
     staff_profile = _get_mentor_profile(request.user)
-    mentored_students = StudentProfile.objects.filter(mentor=request.user)
     applications = LeaveApplication.objects.filter(student__mentor=request.user)
 
-    pending_count = applications.filter(status=LeaveApplication.Status.PENDING_MENTOR).count()
-    approved_count = applications.filter(
-        approvals__level=Approval.Level.MENTOR,
-        approvals__decision=Approval.Decision.APPROVED,
-    ).distinct().count()
-    rejected_count = applications.filter(
-        status=LeaveApplication.Status.REJECTED,
-        rejection_stage='MENTOR',
-    ).distinct().count()
-    students_count = mentored_students.count()
+    app_stats = applications.aggregate(
+        pending_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_MENTOR), distinct=True),
+        approved_count=Count(
+            'id',
+            filter=Q(approvals__level=Approval.Level.MENTOR, approvals__decision=Approval.Decision.APPROVED),
+            distinct=True,
+        ),
+        rejected_count=Count(
+            'id',
+            filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='MENTOR'),
+            distinct=True,
+        ),
+    )
+    pending_count = app_stats['pending_count'] or 0
+    approved_count = app_stats['approved_count'] or 0
+    rejected_count = app_stats['rejected_count'] or 0
+    students_count = StudentProfile.objects.filter(mentor=request.user).count()
 
-    recent_pending = applications.filter(
-        status=LeaveApplication.Status.PENDING_MENTOR
-    ).select_related('student__user', 'student__department').prefetch_related('documents').order_by('-created_at')[:5]
-
-    mentored_students_count = StudentProfile.objects.filter(mentor=request.user).count()
-    pending_mentor_count = LeaveApplication.objects.filter(
-        student__mentor=request.user,
-        status=LeaveApplication.Status.PENDING_MENTOR,
-    ).count()
+    recent_pending = list(
+        applications.filter(status=LeaveApplication.Status.PENDING_MENTOR)
+        .select_related('student__user', 'student__department')
+        .prefetch_related('documents')
+        .order_by('-created_at')[:5]
+    )
 
     context = {
         'staff_profile': staff_profile,
@@ -113,8 +116,8 @@ def mentor_overview(request):
         'approved_count': approved_count,
         'rejected_count': rejected_count,
         'students_count': students_count,
-        'mentored_students_count': mentored_students_count,
-        'pending_mentor_count': pending_mentor_count,
+        'mentored_students_count': students_count,
+        'pending_mentor_count': pending_count,
         'recent_pending': recent_pending,
         'active_section': 'overview',
     }
@@ -206,13 +209,16 @@ def mentor_student_profiles(request):
     """
     Section 5: Complete list of all students assigned to this mentor.
     """
-    students = StudentProfile.objects.filter(
-        mentor=request.user
-    ).select_related('user', 'department', 'class_teacher', 'attendance_record').prefetch_related('leave_applications').order_by('roll_number')
+    students = list(
+        StudentProfile.objects.filter(mentor=request.user)
+        .select_related('user', 'department', 'class_teacher', 'attendance_record')
+        .annotate(leave_count=Count('leave_applications'))
+        .order_by('roll_number')
+    )
 
     context = {
         'students': students,
-        'total_count': students.count(),
+        'total_count': len(students),
         'page_heading': 'My Mentored Students',
         'active_section': 'students',
     }
@@ -488,28 +494,39 @@ def teacher_overview(request):
     and recent mentor-approved leave requests.
     """
     staff_profile = _get_mentor_profile(request.user)
-    assigned_students = StudentProfile.objects.filter(class_teacher=request.user)
     applications = LeaveApplication.objects.filter(student__class_teacher=request.user)
 
-    # Must see only applications approved by Mentor and awaiting Class Teacher
-    pending_count = applications.filter(status=LeaveApplication.Status.PENDING_TEACHER).count()
-    approved_count = applications.filter(
-        approvals__level=Approval.Level.CLASS_TEACHER,
-        approvals__decision=Approval.Decision.APPROVED,
-    ).distinct().count()
-    rejected_count = applications.filter(
-        status=LeaveApplication.Status.REJECTED,
-        rejection_stage='CLASS_TEACHER',
-    ).distinct().count()
-    students_count = assigned_students.count()
+    app_stats = applications.aggregate(
+        pending_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_TEACHER), distinct=True),
+        approved_count=Count(
+            'id',
+            filter=Q(approvals__level=Approval.Level.CLASS_TEACHER, approvals__decision=Approval.Decision.APPROVED),
+            distinct=True,
+        ),
+        rejected_count=Count(
+            'id',
+            filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='CLASS_TEACHER'),
+            distinct=True,
+        ),
+    )
+    pending_count = app_stats['pending_count'] or 0
+    approved_count = app_stats['approved_count'] or 0
+    rejected_count = app_stats['rejected_count'] or 0
 
-    recent_pending = applications.filter(
-        status=LeaveApplication.Status.PENDING_TEACHER
-    ).select_related(
-        'student__user', 'student__department', 'student__mentor'
-    ).prefetch_related('documents', 'approvals__authority').order_by('-created_at')[:5]
+    role_counts = StudentProfile.objects.aggregate(
+        students_count=Count('id', filter=Q(class_teacher=request.user)),
+        mentored_students_count=Count('id', filter=Q(mentor=request.user)),
+    )
+    students_count = role_counts['students_count'] or 0
+    mentored_students_count = role_counts['mentored_students_count'] or 0
 
-    mentored_students_count = StudentProfile.objects.filter(mentor=request.user).count()
+    recent_pending = list(
+        applications.filter(status=LeaveApplication.Status.PENDING_TEACHER)
+        .select_related('student__user', 'student__department', 'student__mentor')
+        .prefetch_related('documents', 'approvals__authority')
+        .order_by('-created_at')[:5]
+    )
+
     pending_mentor_count = LeaveApplication.objects.filter(
         student__mentor=request.user,
         status=LeaveApplication.Status.PENDING_MENTOR,
@@ -605,13 +622,16 @@ def teacher_student_profiles(request):
     """
     Class Teacher Section 5: Student Roster for this Class Teacher's assigned section/class.
     """
-    students = StudentProfile.objects.filter(
-        class_teacher=request.user
-    ).select_related('user', 'department', 'mentor', 'attendance_record').prefetch_related('leave_applications').order_by('roll_number')
+    students = list(
+        StudentProfile.objects.filter(class_teacher=request.user)
+        .select_related('user', 'department', 'mentor', 'attendance_record')
+        .annotate(leave_count=Count('leave_applications'))
+        .order_by('roll_number')
+    )
 
     context = {
         'students': students,
-        'total_count': students.count(),
+        'total_count': len(students),
         'page_heading': 'Class Student Roster',
         'active_section': 'students',
     }
@@ -775,9 +795,14 @@ def hod_overview(request):
     if dept:
         app_qs = app_qs.filter(student__department=dept)
 
-    pending_final_count = app_qs.filter(status=LeaveApplication.Status.PENDING_HOD).count()
-    approved_count = app_qs.filter(status=LeaveApplication.Status.APPROVED).count()
-    rejected_count = app_qs.filter(status=LeaveApplication.Status.REJECTED, rejection_stage='HOD').count()
+    app_stats = app_qs.aggregate(
+        pending_final_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_HOD)),
+        approved_count=Count('id', filter=Q(status=LeaveApplication.Status.APPROVED)),
+        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='HOD')),
+    )
+    pending_final_count = app_stats['pending_final_count'] or 0
+    approved_count = app_stats['approved_count'] or 0
+    rejected_count = app_stats['rejected_count'] or 0
 
     student_qs = StudentProfile.objects.all()
     if dept:
@@ -789,11 +814,19 @@ def hod_overview(request):
         staff_qs = staff_qs.filter(staff_profile__department=dept)
     total_staff = staff_qs.count()
 
-    # Low attendance count (< 75%)
+    # Low attendance count (< 75%) fetched via lightweight tuples instead of full ORM objects
     att_qs = AttendanceRecord.objects.all()
     if dept:
         att_qs = att_qs.filter(student__department=dept)
-    low_attendance_count = sum(1 for a in att_qs if a.is_low_attendance)
+    low_attendance_count = 0
+    for present_days, teaching_days, attended_classes, total_classes in att_qs.values_list(
+        'present_days', 'teaching_days', 'attended_classes', 'total_classes'
+    ):
+        teaching = teaching_days or total_classes
+        if teaching and teaching > 0:
+            present = present_days if present_days is not None else attended_classes
+            if round((present / teaching) * 100.0, 1) < 75.0:
+                low_attendance_count += 1
 
     # Academic calendar count
     calendar_qs = AcademicCalendar.objects.all()
@@ -1073,7 +1106,7 @@ def hod_student_management(request):
 
     students = StudentProfile.objects.select_related(
         'user', 'department', 'mentor', 'class_teacher', 'attendance_record'
-    ).prefetch_related('leave_applications')
+    )
 
     if dept and not request.user.is_superuser:
         students = students.filter(department=dept)
@@ -1119,9 +1152,10 @@ def hod_student_management(request):
     paginator = Paginator(students, 15)
     page_obj = paginator.get_page(request.GET.get('page'))
 
-    batches = StudentProfile.objects.values_list('batch', flat=True).distinct().order_by('batch')
-    sections = StudentProfile.objects.values_list('section', flat=True).distinct().order_by('section')
-    academic_years = StudentProfile.objects.values_list('academic_year', flat=True).distinct().order_by('academic_year')
+    filter_rows = list(StudentProfile.objects.values_list('batch', 'section', 'academic_year').distinct())
+    batches = sorted({r[0] for r in filter_rows if r[0]})
+    sections = sorted({r[1] for r in filter_rows if r[1]})
+    academic_years = sorted({r[2] for r in filter_rows if r[2]})
     departments = Department.objects.all().order_by('name')
 
     context = {
@@ -1480,6 +1514,7 @@ def staff_photo_view(request, pk):
         staff_profile.profile_photo,
         default_mime='image/jpeg',
         not_found_message='Staff photograph not found.',
+        cache_max_age=3600,
     )
 
 

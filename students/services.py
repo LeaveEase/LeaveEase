@@ -11,13 +11,15 @@ import uuid
 from io import BytesIO
 
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils.text import get_valid_filename
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 ALLOWED_PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
 ALLOWED_PHOTO_FORMATS = {'JPEG', 'PNG', 'WEBP'}
 MAX_PROFILE_PHOTO_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_PROFILE_PHOTO_DIMENSION = (600, 600)
 
 
 def validate_and_sanitize_profile_photo(uploaded_file, prefix='student'):
@@ -70,11 +72,28 @@ def validate_and_sanitize_profile_photo(uploaded_file, prefix='student'):
         except Exception:
             pass
 
-    # Assign a sanitized filename preserving validated extension
+    # Resize & optimize validated image so uploads and page loads stay fast across mobile/serverless
     safe_ext = '.jpg' if img_format == 'JPEG' else f'.{img_format.lower()}'
     base_name = get_valid_filename(os.path.splitext(original_name)[0])[:40] or 'photo'
-    uploaded_file.name = f'{prefix}_{base_name}_{uuid.uuid4().hex[:10]}{safe_ext}'
-    return uploaded_file
+    sanitized_name = f'{prefix}_{base_name}_{uuid.uuid4().hex[:10]}{safe_ext}'
+
+    out_buf = BytesIO()
+    with Image.open(BytesIO(raw_bytes)) as src_img:
+        img = ImageOps.exif_transpose(src_img)
+        img.thumbnail(MAX_PROFILE_PHOTO_DIMENSION, Image.Resampling.LANCZOS)
+        if img_format == 'JPEG':
+            if img.mode not in ('RGB', 'L'):
+                img = img.convert('RGB')
+            img.save(out_buf, format='JPEG', quality=82, optimize=True)
+            content_type = 'image/jpeg'
+        elif img_format == 'WEBP':
+            img.save(out_buf, format='WEBP', quality=82, method=4)
+            content_type = 'image/webp'
+        else:
+            img.save(out_buf, format='PNG', optimize=True)
+            content_type = 'image/png'
+
+    return SimpleUploadedFile(sanitized_name, out_buf.getvalue(), content_type=content_type)
 
 
 def _is_filled(value) -> bool:

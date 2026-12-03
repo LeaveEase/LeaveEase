@@ -104,7 +104,7 @@
                     <td>
                         <div class="profile-avatar profile-avatar--sm">
                             {% if st.profile_photo %}
-                                <img src="{% url 'students:student_photo' st.pk %}" alt="Photo">
+                                <img src="{% url 'students:student_photo' st.pk %}?v={{ st.profile_photo.name|urlencode }}" alt="Photo" loading="lazy">
                             {% else %}
                                 {{ st.user.first_name|slice:":1"|default:"S"|upper }}
                             {% endif %}

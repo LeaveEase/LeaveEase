@@ -27,7 +27,7 @@
         <div class="profile-hero__identity">
             <div class="profile-avatar--passport">
                 {% if student_profile.profile_photo %}
-                    <img src="{% url 'students:student_photo' student_profile.pk %}" alt="Student Photograph">
+                    <img src="{% url 'students:student_photo' student_profile.pk %}?v={{ student_profile.profile_photo.name|urlencode }}" alt="Student Photograph">
                 {% else %}
                     {{ student_profile.user.first_name|slice:":1"|default:"S"|upper }}{{ student_profile.user.last_name|slice:":1"|default:""|upper }}
                 {% endif %}

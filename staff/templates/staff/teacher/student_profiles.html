@@ -39,8 +39,19 @@
                 <tr>
                     <td><code>{{ student.roll_number }}</code></td>
                     <td>
-                        <strong style="color: var(--color-gray-900);">{{ student.user.get_full_name }}</strong>
-                        <br><small style="color: var(--color-gray-500);">{{ student.user.email }}</small>
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <div class="profile-avatar profile-avatar--sm">
+                                {% if student.profile_photo %}
+                                    <img src="{% url 'students:student_photo' student.pk %}?v={{ student.profile_photo.name|urlencode }}" alt="Photo" loading="lazy">
+                                {% else %}
+                                    {{ student.user.first_name|slice:":1"|default:"S"|upper }}
+                                {% endif %}
+                            </div>
+                            <div>
+                                <strong style="color: var(--color-gray-900);">{{ student.user.get_full_name }}</strong>
+                                <br><small style="color: var(--color-gray-500);">{{ student.user.email }}</small>
+                            </div>
+                        </div>
                     </td>
                     <td>{{ student.department.code }}</td>
                     <td>{{ student.batch }}</td>
@@ -63,7 +74,7 @@
                     </td>
                     <td>
                         <span style="font-size: 0.85rem; color: var(--color-gray-700);">
-                            {{ student.leave_applications.count }} application(s)
+                            {{ student.leave_count|default:0 }} application(s)
                         </span>
                     </td>
                     <td>

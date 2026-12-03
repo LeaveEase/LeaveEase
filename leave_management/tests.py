@@ -319,7 +319,7 @@ class SecurityAndWorkflowAuditTestCase(TestCase):
                 'terms_accepted': 'on',
             })
         self.assertEqual(reg_response.status_code, 302)
-        self.assertTrue(User.objects.filter(email='new_student@college.edu').exists())
+        self.assertFalse(User.objects.filter(email='new_student@college.edu').exists())
 
         otp_rec = EmailOTP.objects.get(email='new_student@college.edu', is_used=False)
         raw_otp = '123789'
@@ -332,6 +332,7 @@ class SecurityAndWorkflowAuditTestCase(TestCase):
         })
         self.assertEqual(otp_login.status_code, 302)
         self.assertIn(reverse('accounts:set_password'), otp_login.url)
+        self.assertTrue(User.objects.filter(email='new_student@college.edu').exists())
 
         pw_resp = self.client.post(reverse('accounts:set_password'), {
             'new_password': 'StrongAuditPass@2026!',

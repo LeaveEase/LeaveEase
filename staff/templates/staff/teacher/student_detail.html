@@ -21,8 +21,12 @@
 <div class="profile-layout">
     <!-- Academic Profile Card -->
     <div class="card profile-card">
-        <div class="profile-card__avatar">
-            {{ student_profile.user.first_name|first }}{{ student_profile.user.last_name|first }}
+        <div class="profile-avatar--passport" style="margin: 0 auto 14px auto;">
+            {% if student_profile.profile_photo %}
+                <img src="{% url 'students:student_photo' student_profile.pk %}?v={{ student_profile.profile_photo.name|urlencode }}" alt="Student Photograph">
+            {% else %}
+                {{ student_profile.user.first_name|first }}{{ student_profile.user.last_name|first }}
+            {% endif %}
         </div>
         <h3 class="profile-card__name">{{ student_profile.user.get_full_name }}</h3>
         <p class="profile-card__role">Enrolled Student &bull; Section {{ student_profile.section }}</p>

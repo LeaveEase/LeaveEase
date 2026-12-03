@@ -16,10 +16,13 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'LeaveEase.settings')
 application = get_wsgi_application()
 app = application
 
-# Resilient cold-start bootstrap for Vercel serverless deployment:
-# Ensures migrations, default MCA department, and optional initial superuser
-# are initialized cleanly on cold-start whether using remote MySQL or /tmp/db.sqlite3.
-if os.environ.get('VERCEL') == '1':
+# Resilient cold-start bootstrap only when explicitly enabled or running with ephemeral SQLite.
+# Skipped on steady-state PostgreSQL deployments so cold Vercel workers boot without metadata locks.
+_needs_bootstrap = (
+    os.environ.get('RUN_WSGI_BOOTSTRAP') == '1'
+    or (os.environ.get('VERCEL') == '1' and not os.environ.get('DATABASE_URL'))
+)
+if _needs_bootstrap:
     try:
         from django.core.management import call_command
         from django.db import connection

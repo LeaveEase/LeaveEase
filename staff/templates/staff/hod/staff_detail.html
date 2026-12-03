@@ -28,7 +28,7 @@
         <div class="profile-hero__identity">
             <div class="profile-avatar--passport">
                 {% if staff_profile and staff_profile.profile_photo %}
-                    <img src="{% url 'staff:staff_photo' staff_profile.pk %}" alt="Staff Photo">
+                    <img src="{% url 'staff:staff_photo' staff_profile.pk %}?v={{ staff_profile.profile_photo.name|urlencode }}" alt="Staff Photo">
                 {% else %}
                     {{ staff_user.first_name|slice:":1"|default:"F"|upper }}{{ staff_user.last_name|slice:":1"|default:""|upper }}
                 {% endif %}

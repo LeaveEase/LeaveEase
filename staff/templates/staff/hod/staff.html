@@ -96,7 +96,7 @@
                     <td>
                         <div class="profile-avatar profile-avatar--sm">
                             {% if f.staff_profile and f.staff_profile.profile_photo %}
-                                <img src="{% url 'staff:staff_photo' f.staff_profile.pk %}" alt="Photo">
+                                <img src="{% url 'staff:staff_photo' f.staff_profile.pk %}?v={{ f.staff_profile.profile_photo.name|urlencode }}" alt="Photo" loading="lazy">
                             {% else %}
                                 {{ f.first_name|slice:":1"|default:"F"|upper }}
                             {% endif %}

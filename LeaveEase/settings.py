@@ -134,7 +134,10 @@ if _DATABASE_URL:
             or os.environ.get('DB_SSLMODE', 'require')
         ).strip()
         _pg_host = _db_url.hostname or 'localhost'
-        _pg_options = {}
+        _pg_options = {
+            'connect_timeout': 5,
+            'prepare_threshold': None,
+        }
         if _pg_host not in ('localhost', '127.0.0.1') or _sslmode:
             _pg_options['sslmode'] = _sslmode or 'require'
 
@@ -148,6 +151,7 @@ if _DATABASE_URL:
                 'PORT': str(_db_url.port or 5432),
                 'CONN_MAX_AGE': _DB_CONN_MAX_AGE,
                 'CONN_HEALTH_CHECKS': True,
+                'DISABLE_SERVER_SIDE_CURSORS': True,
                 'OPTIONS': _pg_options,
             }
         }

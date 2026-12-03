@@ -38,7 +38,16 @@
                 <tr>
                     <td><code>{{ student.roll_number }}</code></td>
                     <td>
-                        <span style="font-weight: 600;">{{ student.user.get_full_name }}</span>
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <div class="profile-avatar profile-avatar--sm">
+                                {% if student.profile_photo %}
+                                    <img src="{% url 'students:student_photo' student.pk %}?v={{ student.profile_photo.name|urlencode }}" alt="Photo" loading="lazy">
+                                {% else %}
+                                    {{ student.user.first_name|slice:":1"|default:"S"|upper }}
+                                {% endif %}
+                            </div>
+                            <span style="font-weight: 600;">{{ student.user.get_full_name }}</span>
+                        </div>
                     </td>
                     <td>{{ student.department.code }}</td>
                     <td>{{ student.batch }} ({{ student.section }})</td>
@@ -57,7 +66,7 @@
                     </td>
                     <td>{{ student.class_teacher.get_full_name|default:"Not Assigned" }}</td>
                     <td>
-                        <span class="badge badge--outline">{{ student.leave_applications.count }}</span>
+                        <span class="badge badge--outline">{{ student.leave_count|default:0 }}</span>
                     </td>
                     <td>
                         <a href="{% url 'staff:mentor_student_detail' student.pk %}" class="btn btn--outline btn--sm">
