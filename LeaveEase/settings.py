@@ -279,6 +279,10 @@ WHITENOISE_MANIFEST_STRICT = False
 
 _SUPABASE_STORAGE_ENABLED = bool(
     (
+        os.environ.get('VERCEL') == '1'
+        or os.environ.get('USE_SUPABASE_STORAGE', '').lower() in ('true', '1', 'yes')
+    )
+    and (
         os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '').strip()
         or os.environ.get('SUPABASE_SECRET_KEY', '').strip()
     )
