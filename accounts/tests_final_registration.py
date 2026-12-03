@@ -133,6 +133,8 @@ class FinalRegistrationTestSuite(TestCase):
             "academic_year",
             "section",
             "batch",
+            "mentor",
+            "class_teacher",
             "whatsapp_number",
             "institution",
             "terms_accepted",
@@ -157,15 +159,18 @@ class FinalRegistrationTestSuite(TestCase):
         self.assertNotIn('type="password"', content)
 
     # -----------------------------------------------------------------------
-    # TEST 3: Student registration page contains NO mentor or class teacher selector
+    # TEST 3: Student registration page renders Mentor & Class Teacher selectors safely
     # -----------------------------------------------------------------------
-    def test_03_student_registration_page_contains_no_mentor_or_class_teacher_selector(self):
+    def test_03_student_registration_page_renders_mentor_and_class_teacher_selectors(self):
         response = self.client.get(reverse("accounts:register_student"))
         self.assertEqual(response.status_code, 200)
         content = response.content.decode("utf-8")
 
-        self.assertNotIn('name="mentor"', content)
-        self.assertNotIn('name="class_teacher"', content)
+        self.assertIn('name="mentor"', content)
+        self.assertIn('name="class_teacher"', content)
+        self.assertIn("Prof. Mentor Guide", content)
+        self.assertIn("Prof. Teacher Lead", content)
+        self.assertNotIn("Dr. HOD Director", content)
 
     # -----------------------------------------------------------------------
     # TEST 4: Student registration fails with duplicate PRN / Enrollment Number
@@ -277,6 +282,8 @@ class FinalRegistrationTestSuite(TestCase):
             "academic_year": "1st Year",
             "section": "A",
             "batch": "2026-2028",
+            "mentor": self.mentor_user.id,
+            "class_teacher": self.ct_user.id,
             "whatsapp_number": "9876543215",
             "terms_accepted": True,
         }
@@ -290,8 +297,8 @@ class FinalRegistrationTestSuite(TestCase):
         self.assertEqual(user.role, User.Role.STUDENT)
 
         profile = user.student_profile
-        self.assertIsNone(profile.mentor)
-        self.assertIsNone(profile.class_teacher)
+        self.assertEqual(profile.mentor, self.mentor_user)
+        self.assertEqual(profile.class_teacher, self.ct_user)
         self.assertEqual(profile.roll_number, "263105")
 
     # -----------------------------------------------------------------------
@@ -311,6 +318,8 @@ class FinalRegistrationTestSuite(TestCase):
                 "academic_year": "1st Year",
                 "section": "A",
                 "batch": "2026-2028",
+                "mentor": self.mentor_user.id,
+                "class_teacher": self.ct_user.id,
                 "whatsapp_number": "9876543216",
                 "terms_accepted": "on",
             },

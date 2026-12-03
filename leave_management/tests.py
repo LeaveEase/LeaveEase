@@ -315,6 +315,8 @@ class SecurityAndWorkflowAuditTestCase(TestCase):
                 'academic_year': '1st Year',
                 'section': 'A',
                 'batch': '2026-2028',
+                'mentor': self.mentor_user.id,
+                'class_teacher': self.teacher_user.id,
                 'whatsapp_number': '9876543299',
                 'terms_accepted': 'on',
             })

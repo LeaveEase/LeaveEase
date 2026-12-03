@@ -67,7 +67,7 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
     # ------------------------------------------------------------------
 
     def test_01_02_03_student_public_registration_fields_and_absent_controls(self):
-        """1, 2, 3: Student can publicly access form; exact field order; no password/mentor/CT fields."""
+        """1, 2, 3: Student can publicly access form; exact field order including Mentor & Class Teacher; no password fields."""
         response = self.client.get(reverse("accounts:register_student"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
@@ -88,6 +88,8 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
             "academic_year",
             "section",
             "batch",
+            "mentor",
+            "class_teacher",
             "whatsapp_number",
             "institution",
             "terms_accepted",
@@ -102,8 +104,8 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
         self.assertNotIn('name="password"', html)
         self.assertNotIn('name="confirm_password"', html)
         self.assertNotIn('type="password"', html)
-        self.assertNotIn('name="mentor"', html)
-        self.assertNotIn('name="class_teacher"', html)
+        self.assertIn('name="mentor"', html)
+        self.assertIn('name="class_teacher"', html)
 
     @patch("accounts.services.brevo_email.urllib.request.urlopen")
     def test_01_08_09_student_public_registration_brevo_otp_and_activation(self, mock_urlopen):
@@ -618,7 +620,26 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
         """24: Public applicants cannot escalate roles via form tampering, URLs, or legacy routes."""
         self._mock_brevo_success(mock_urlopen)
 
-        # 1. Student posting extra 'role=HOD', 'mentor', 'is_superuser' cannot escalate
+        # 1a. Tampering mentor field with HOD/ineligible user is strictly rejected
+        bad_mentor_resp = self.client.post(
+            reverse("accounts:register_student"),
+            {
+                "full_name": "Tamper Student",
+                "email": "tamper.student@asmedu.org",
+                "roll_number": "263999",
+                "department": self.dept.id,
+                "academic_year": "1st Year",
+                "section": "A",
+                "batch": "2026-2028",
+                "whatsapp_number": "9876543299",
+                "terms_accepted": "on",
+                "mentor": self.hod_user.id,
+            },
+        )
+        self.assertEqual(bad_mentor_resp.status_code, 200)
+        self.assertIn("mentor", bad_mentor_resp.context["form"].errors)
+
+        # 1b. Student posting extra 'role=HOD', 'is_staff', 'is_superuser' cannot escalate
         self.client.post(
             reverse("accounts:register_student"),
             {
@@ -634,7 +655,6 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
                 "role": "HOD",
                 "is_staff": "True",
                 "is_superuser": "True",
-                "mentor": self.hod_user.id,
             },
         )
         self.assertFalse(User.objects.filter(email="tamper.student@asmedu.org").exists())

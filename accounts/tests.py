@@ -380,8 +380,8 @@ class AuthenticationAndRoleTests(TestCase):
         self.assertFalse(created_user.is_password_set)
         self.assertFalse(created_user.is_staff)
         self.assertFalse(created_user.is_superuser)
-        self.assertIsNone(created_user.student_profile.mentor)
-        self.assertIsNone(created_user.student_profile.class_teacher)
+        self.assertEqual(created_user.student_profile.mentor, self.mentor_user)
+        self.assertEqual(created_user.student_profile.class_teacher, self.teacher_user)
         # StudentProfile and AttendanceRecord created
         self.assertTrue(hasattr(created_user, 'student_profile'))
         self.assertTrue(hasattr(created_user.student_profile, 'attendance_record'))

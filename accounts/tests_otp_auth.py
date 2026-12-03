@@ -111,6 +111,8 @@ class EmailOTPAuthenticationTests(TestCase):
                 "academic_year": "1st Year",
                 "section": "A",
                 "batch": "2026-2028",
+                "mentor": self.mentor_user.id,
+                "class_teacher": self.ct_user.id,
                 "whatsapp_number": "9876543210",
                 "terms_accepted": "on",
             },
@@ -437,6 +439,8 @@ class EmailOTPAuthenticationTests(TestCase):
                 "academic_year": "1st Year",
                 "section": "A",
                 "batch": "2026-2028",
+                "mentor": self.mentor_user.id,
+                "class_teacher": self.ct_user.id,
                 "whatsapp_number": "9876543298",
                 "terms_accepted": "on",
             },
@@ -463,6 +467,8 @@ class EmailOTPAuthenticationTests(TestCase):
                 "academic_year": "1st Year",
                 "section": "A",
                 "batch": "2026-2028",
+                "mentor": self.mentor_user.id,
+                "class_teacher": self.ct_user.id,
                 "whatsapp_number": "9876543288",
                 "terms_accepted": "on",
             },
@@ -480,4 +486,11 @@ class EmailOTPAuthenticationTests(TestCase):
         self.assertIn(reverse("accounts:set_password"), verify_resp.url)
         created_user = User.objects.get(email=email)
         self.assertTrue(created_user.is_active)
-        self.assertTrue(StudentProfile.objects.filter(user=created_user, roll_number="263588").exists())
+        self.assertTrue(
+            StudentProfile.objects.filter(
+                user=created_user,
+                roll_number="263588",
+                mentor=self.mentor_user,
+                class_teacher=self.ct_user,
+            ).exists()
+        )

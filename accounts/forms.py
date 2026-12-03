@@ -511,15 +511,17 @@ class StudentRegistrationForm(forms.Form):
       5. Academic Year (Required, administrator-configured academic years)
       6. Class / Division (Required, configured classes and divisions)
       7. Batch (Required, configured academic batches)
+      8. Mentor Selection (Active institutional Mentor / Dual-role faculty)
+      9. Class Teacher Selection (Active institutional Class Teacher)
     - SECTION C: Contact Information
-      8. WhatsApp / Mobile Number (Required, 10-digit Indian mobile number)
+      10. WhatsApp / Mobile Number (Required, 10-digit Indian mobile number)
     - SECTION D: Institution Details
-      9. Institution (Fixed, non-editable default 'ASM Institution')
-      10. Terms and Conditions (Required declaration checkbox)
+      11. Institution (Fixed, non-editable default 'ASM Institution')
+      12. Terms and Conditions (Required declaration checkbox)
 
     Strict Security Constraints:
     - Zero password fields (password is created on first login via Brevo OTP).
-    - Zero mentor or class teacher selector dropdowns (assigned by administration).
+    - Mentor and Class Teacher dropdowns strictly filter active, non-deleted faculty roles only.
     """
 
     # SECTION A – PERSONAL INFORMATION
@@ -581,6 +583,20 @@ class StudentRegistrationForm(forms.Form):
         required=True,
         initial='2026-2028',
     )
+    mentor = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label='Select Mentor',
+        required=False,
+        empty_label='- Select Mentor -',
+        error_messages={'required': 'Please select your Mentor.'},
+    )
+    class_teacher = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label='Select Class Teacher',
+        required=False,
+        empty_label='- Select Class Teacher -',
+        error_messages={'required': 'Please select your Class Teacher.'},
+    )
 
     # SECTION C – CONTACT INFORMATION
     whatsapp_number = forms.CharField(
@@ -623,6 +639,28 @@ class StudentRegistrationForm(forms.Form):
         if mca_dept and not self.initial.get('department'):
             self.fields['department'].initial = mca_dept
 
+        mentor_qs = User.objects.filter(
+            role__in=[User.Role.MENTOR, User.Role.CLASS_TEACHER],
+            is_active=True,
+            is_deleted=False,
+        ).order_by('first_name', 'last_name', 'username')
+        ct_qs = User.objects.filter(
+            role=User.Role.CLASS_TEACHER,
+            is_active=True,
+            is_deleted=False,
+        ).order_by('first_name', 'last_name', 'username')
+
+        self.fields['mentor'].queryset = mentor_qs
+        self.fields['mentor'].label_from_instance = (
+            lambda u: f"{u.get_full_name() or u.username}"
+            + (" (Class Teacher / Mentor)" if u.role == User.Role.CLASS_TEACHER else "")
+        )
+        self.fields['mentor'].required = mentor_qs.exists()
+
+        self.fields['class_teacher'].queryset = ct_qs
+        self.fields['class_teacher'].label_from_instance = lambda u: u.get_full_name() or u.username
+        self.fields['class_teacher'].required = ct_qs.exists()
+
     def clean_full_name(self):
         return validate_person_name(self.cleaned_data['full_name'])
 
@@ -660,6 +698,8 @@ class StudentRegistrationForm(forms.Form):
             'academic_year': cd['academic_year'],
             'section': cd['section'],
             'batch': cd['batch'],
+            'mentor_id': cd['mentor'].pk if cd.get('mentor') else None,
+            'class_teacher_id': cd['class_teacher'].pk if cd.get('class_teacher') else None,
             'whatsapp_number': cd['whatsapp_number'],
         }
 
@@ -676,6 +716,24 @@ class StudentRegistrationForm(forms.Form):
         department = Department.objects.filter(pk=payload.get('department_id')).first()
         if not department:
             raise forms.ValidationError('Selected department no longer exists. Please register again.')
+
+        mentor = None
+        if payload.get('mentor_id'):
+            mentor = User.objects.filter(
+                pk=payload['mentor_id'],
+                role__in=[User.Role.MENTOR, User.Role.CLASS_TEACHER],
+                is_active=True,
+                is_deleted=False,
+            ).first()
+
+        class_teacher = None
+        if payload.get('class_teacher_id'):
+            class_teacher = User.objects.filter(
+                pk=payload['class_teacher_id'],
+                role=User.Role.CLASS_TEACHER,
+                is_active=True,
+                is_deleted=False,
+            ).first()
 
         first_name, last_name = split_full_name(payload.get('full_name', ''))
         username = generate_unique_username(email)
@@ -708,8 +766,8 @@ class StudentRegistrationForm(forms.Form):
                 section=payload['section'],
                 batch=payload['batch'],
                 whatsapp_number=payload['whatsapp_number'],
-                mentor=None,
-                class_teacher=None,
+                mentor=mentor,
+                class_teacher=class_teacher,
             )
 
             AttendanceRecord.objects.get_or_create(

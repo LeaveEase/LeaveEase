@@ -113,6 +113,25 @@
                         {% endif %}
                     </div>
                 </div>
+
+                <div class="portal-grid-2" style="margin-top: 16px;">
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="id_mentor">Mentor Selection {% if form.mentor.field.required %}<span class="portal-req">*</span>{% endif %}</label>
+                        {{ form.mentor }}
+                        <span class="portal-help">Choose your assigned faculty Mentor (Stage 1 leave approval).</span>
+                        {% if form.mentor.errors %}
+                        <ul class="errorlist">{% for err in form.mentor.errors %}<li>{{ err }}</li>{% endfor %}</ul>
+                        {% endif %}
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="id_class_teacher">Class Teacher Selection {% if form.class_teacher.field.required %}<span class="portal-req">*</span>{% endif %}</label>
+                        {{ form.class_teacher }}
+                        <span class="portal-help">Choose your assigned Class Teacher (Stage 2 leave approval).</span>
+                        {% if form.class_teacher.errors %}
+                        <ul class="errorlist">{% for err in form.class_teacher.errors %}<li>{{ err }}</li>{% endfor %}</ul>
+                        {% endif %}
+                    </div>
+                </div>
             </div>
 
             <!-- 8. CONTACT INFORMATION -->
