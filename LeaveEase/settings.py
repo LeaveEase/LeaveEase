@@ -113,52 +113,108 @@ TEMPLATES = [
 WSGI_APPLICATION = 'LeaveEase.wsgi.application'
 
 # ---------------------------------------------------------------------------
-# Database — MySQL
+# Database — Supabase PostgreSQL (primary) / Local MySQL / SQLite test fallback
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 # ---------------------------------------------------------------------------
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.mysql',
-        'NAME': os.environ.get('DB_NAME', 'leaveease_db'),
-        'USER': os.environ.get('DB_USER', 'leaveease_user'),
-        'PASSWORD': os.environ.get('DB_PASSWORD', ''),
-        'HOST': os.environ.get('DB_HOST', 'localhost'),
-        'PORT': os.environ.get('DB_PORT', '3306'),
-        'OPTIONS': {
-            'charset': 'utf8mb4',
-            'init_command': "SET sql_mode='STRICT_TRANS_TABLES', default_storage_engine=INNODB",
-        },
-    }
-}
+_DB_CONN_MAX_AGE = int(os.environ.get('DB_CONN_MAX_AGE', '0'))
+_DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+_DB_ENGINE = os.environ.get('DB_ENGINE', '').strip().lower()
 
-# Support remote DATABASE_URL (Aiven, TiDB Cloud, Railway, PlanetScale, etc.)
-_DATABASE_URL = os.environ.get('DATABASE_URL')
 if _DATABASE_URL:
     from urllib.parse import parse_qs, unquote, urlparse
+
     _db_url = urlparse(_DATABASE_URL)
     _db_query = parse_qs(_db_url.query)
-    DATABASES['default']['ENGINE'] = 'django.db.backends.mysql'
-    DATABASES['default']['NAME'] = unquote(_db_url.path.lstrip('/'))
-    DATABASES['default']['USER'] = unquote(_db_url.username or '')
-    DATABASES['default']['PASSWORD'] = unquote(_db_url.password or '')
-    DATABASES['default']['HOST'] = _db_url.hostname or 'localhost'
-    if _db_url.port:
-        DATABASES['default']['PORT'] = str(_db_url.port)
-    _ssl_mode = (_db_query.get('ssl-mode', _db_query.get('ssl_mode', ['']))[0] or '').upper()
-    _ssl_flag = (_db_query.get('ssl', [''])[0] or '').lower()
-    if _ssl_mode in ('REQUIRED', 'VERIFY_CA', 'VERIFY_IDENTITY') or _ssl_flag in ('1', 'true', 'yes') or os.environ.get('DB_SSL') == '1':
-        DATABASES['default']['OPTIONS']['ssl'] = {'ssl': True}
+    _scheme = (_db_url.scheme or '').lower()
+
+    if _scheme in ('postgres', 'postgresql', 'pgsql'):
+        _sslmode = (
+            _db_query.get('sslmode', [''])[0]
+            or os.environ.get('DB_SSLMODE', 'require')
+        ).strip()
+        _pg_host = _db_url.hostname or 'localhost'
+        _pg_options = {}
+        if _pg_host not in ('localhost', '127.0.0.1') or _sslmode:
+            _pg_options['sslmode'] = _sslmode or 'require'
+
+        DATABASES = {
+            'default': {
+                'ENGINE': 'django.db.backends.postgresql',
+                'NAME': unquote(_db_url.path.lstrip('/')) or 'postgres',
+                'USER': unquote(_db_url.username or 'postgres'),
+                'PASSWORD': unquote(_db_url.password or ''),
+                'HOST': _pg_host,
+                'PORT': str(_db_url.port or 5432),
+                'CONN_MAX_AGE': _DB_CONN_MAX_AGE,
+                'CONN_HEALTH_CHECKS': True,
+                'OPTIONS': _pg_options,
+            }
+        }
+    else:
+        _mysql_options = {
+            'charset': 'utf8mb4',
+            'init_command': "SET sql_mode='STRICT_TRANS_TABLES', default_storage_engine=INNODB",
+        }
+        _ssl_mode = (_db_query.get('ssl-mode', _db_query.get('ssl_mode', ['']))[0] or '').upper()
+        _ssl_flag = (_db_query.get('ssl', [''])[0] or '').lower()
+        if _ssl_mode in ('REQUIRED', 'VERIFY_CA', 'VERIFY_IDENTITY') or _ssl_flag in ('1', 'true', 'yes') or os.environ.get('DB_SSL') == '1':
+            _mysql_options['ssl'] = {'ssl': True}
+
+        DATABASES = {
+            'default': {
+                'ENGINE': 'django.db.backends.mysql',
+                'NAME': unquote(_db_url.path.lstrip('/')),
+                'USER': unquote(_db_url.username or ''),
+                'PASSWORD': unquote(_db_url.password or ''),
+                'HOST': _db_url.hostname or 'localhost',
+                'PORT': str(_db_url.port or 3306),
+                'CONN_MAX_AGE': _DB_CONN_MAX_AGE,
+                'CONN_HEALTH_CHECKS': True,
+                'OPTIONS': _mysql_options,
+            }
+        }
+elif _DB_ENGINE in ('postgres', 'postgresql', 'django.db.backends.postgresql'):
+    _pg_host = os.environ.get('DB_HOST', 'localhost')
+    _sslmode = os.environ.get('DB_SSLMODE', 'require' if _pg_host not in ('localhost', '127.0.0.1') else 'prefer')
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('DB_NAME', 'postgres'),
+            'USER': os.environ.get('DB_USER', 'postgres'),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'HOST': _pg_host,
+            'PORT': os.environ.get('DB_PORT', '5432'),
+            'CONN_MAX_AGE': _DB_CONN_MAX_AGE,
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {'sslmode': _sslmode} if _sslmode else {},
+        }
+    }
 elif os.environ.get('USE_SQLITE') == '1' or (os.environ.get('VERCEL') == '1' and os.environ.get('DB_HOST', 'localhost') in ('localhost', '127.0.0.1')):
-    # Resilient fallback for local test/dev and serverless preview when remote MySQL host is not configured
+    # Resilient fallback for local test/dev and serverless preview when remote DB is not configured
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': BASE_DIR / 'db.sqlite3' if os.environ.get('USE_SQLITE') == '1' else '/tmp/db.sqlite3',
         }
     }
-elif os.environ.get('DB_SSL') == '1':
-    DATABASES['default']['OPTIONS']['ssl'] = {'ssl': True}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': os.environ.get('DB_NAME', 'leaveease_db'),
+            'USER': os.environ.get('DB_USER', 'leaveease_user'),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'HOST': os.environ.get('DB_HOST', 'localhost'),
+            'PORT': os.environ.get('DB_PORT', '3306'),
+            'OPTIONS': {
+                'charset': 'utf8mb4',
+                'init_command': "SET sql_mode='STRICT_TRANS_TABLES', default_storage_engine=INNODB",
+            },
+        }
+    }
+    if os.environ.get('DB_SSL') == '1':
+        DATABASES['default']['OPTIONS']['ssl'] = {'ssl': True}
 
 # ---------------------------------------------------------------------------
 # Custom User Model
