@@ -19,6 +19,7 @@ Views
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -71,10 +72,17 @@ def login_view(request):
     registered = request.GET.get('registered')
     initial_data = {'username': email_param} if email_param else None
 
-    form = LoginForm(request.POST or None, initial=initial_data)
+    form = LoginForm(
+        request.POST or None,
+        initial=initial_data,
+        pending_student=request.session.get('pending_student_registration'),
+    )
     if request.method == 'POST' and form.is_valid():
         user = form.cleaned_data['user']
         requires_password_setup = form.cleaned_data.get('requires_password_setup', False)
+        if form.cleaned_data.get('consumed_pending_student'):
+            request.session.pop('pending_student_registration', None)
+            request.session.pop('student_reg_email', None)
 
         login(request, user)
 
@@ -131,20 +139,30 @@ def check_email_view(request):
             return redirect('accounts:register_student')
 
         if form.is_valid():
-            student_user = User.objects.filter(
-                email__iexact=email,
-                role=User.Role.STUDENT,
-            ).select_related('student_profile').first()
-
-            if not student_user or not hasattr(student_user, 'student_profile'):
-                messages.error(request, "Student registration record not found or ineligible for activation.")
-                return redirect('accounts:register_student')
-
+            pending_payload = request.session.get('pending_student_registration')
             with transaction.atomic():
-                if not student_user.is_active:
+                student_user = User.objects.filter(
+                    email__iexact=email,
+                    role=User.Role.STUDENT,
+                ).select_related('student_profile').first()
+
+                if student_user is None and isinstance(pending_payload, dict) and (pending_payload.get('email') or '').lower() == email:
+                    try:
+                        student_user = StudentRegistrationForm.create_student_from_payload(
+                            pending_payload,
+                            is_active=True,
+                        )
+                    except ValidationError as exc:
+                        messages.error(request, exc.messages[0] if exc.messages else "Could not complete registration.")
+                        return redirect('accounts:register_student')
+                elif not student_user or not hasattr(student_user, 'student_profile'):
+                    messages.error(request, "Student registration record not found or expired. Please register again.")
+                    return redirect('accounts:register_student')
+                elif not student_user.is_active:
                     student_user.is_active = True
                     student_user.save(update_fields=['is_active'])
 
+            request.session.pop('pending_student_registration', None)
             request.session.pop('student_reg_email', None)
             login(request, student_user)
             request.session['requires_password_update'] = True
@@ -252,38 +270,41 @@ def complete_registration_view(request):
 def register_student(request):
     """
     Public Student Registration Page (ASM Institution).
-    Creates a pending-verification registration (is_active=False, is_password_set=False),
-    sends a 6-digit Brevo OTP, and redirects to Check Your Email.
+    Validates registration details, stores pending data in session (without creating
+    a DB User row until OTP verification succeeds), dispatches a 6-digit Brevo OTP,
+    and redirects to Check Your Email.
     """
     if request.user.is_authenticated:
         return redirect('accounts:dashboard')
 
     form = StudentRegistrationForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
-        user = form.save()
+        payload = form.to_pending_payload()
+        email = payload['email']
         ip_addr = get_client_ip(request)
-        request.session['student_reg_email'] = user.email
+        request.session['pending_student_registration'] = payload
+        request.session['student_reg_email'] = email
 
-        # Dispatch 6-digit OTP via Brevo
+        # Dispatch 6-digit OTP via Brevo before creating any account record in DB
         success, message, _ = create_and_send_otp(
-            email=user.email,
+            email=email,
             purpose=EmailOTP.Purpose.REGISTRATION,
-            user=user,
+            user=None,
             ip_address=ip_addr,
         )
 
         if success:
             messages.success(
                 request,
-                f"Registration submitted! A 6-digit verification code has been dispatched to {user.email}."
+                f"A 6-digit verification code has been dispatched to {email}. Verify your OTP to activate your student account."
             )
         else:
             messages.warning(
                 request,
-                f"Registration saved in pending-verification state, but email delivery encountered an issue: {message}. Please use Resend Verification Code."
+                f"Your account has not been created yet because email delivery encountered an issue: {message} Please use Resend Verification Code."
             )
 
-        return redirect(f"{reverse('accounts:check_email')}?email={user.email}")
+        return redirect(f"{reverse('accounts:check_email')}?email={email}")
 
     return render(request, 'accounts/register_student.html', {'form': form})
 

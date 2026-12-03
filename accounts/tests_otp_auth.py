@@ -445,7 +445,39 @@ class EmailOTPAuthenticationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "connection timed out")
-        # Ensure user remains inactive until OTP verification
-        user = User.objects.filter(email="unreachable@asmedu.org").first()
-        self.assertIsNotNone(user)
-        self.assertFalse(user.is_active)
+        # Strictly guarantee NO User or StudentProfile entry is created in DB without OTP verification
+        self.assertIsNone(User.objects.filter(email="unreachable@asmedu.org").first())
+        self.assertFalse(StudentProfile.objects.filter(roll_number="263599").exists())
+
+    @patch("accounts.services.otp_service.send_otp_email")
+    def test_17_check_email_otp_creates_student_only_after_otp_verification(self, mock_send_email):
+        mock_send_email.return_value = (True, "")
+        email = "checkemail.deferred@asmedu.org"
+        reg_resp = self.client.post(
+            reverse("accounts:register_student"),
+            {
+                "full_name": "Deferred Student",
+                "email": email,
+                "roll_number": "263588",
+                "department": self.dept.id,
+                "academic_year": "1st Year",
+                "section": "A",
+                "batch": "2026-2028",
+                "whatsapp_number": "9876543288",
+                "terms_accepted": "on",
+            },
+        )
+        self.assertEqual(reg_resp.status_code, 302)
+        self.assertFalse(User.objects.filter(email=email).exists())
+        self.assertFalse(StudentProfile.objects.filter(roll_number="263588").exists())
+
+        sent_otp = mock_send_email.call_args[0][1]
+        verify_resp = self.client.post(
+            f"{reverse('accounts:check_email')}?email={email}",
+            {"email": email, "otp": sent_otp},
+        )
+        self.assertEqual(verify_resp.status_code, 302)
+        self.assertIn(reverse("accounts:set_password"), verify_resp.url)
+        created_user = User.objects.get(email=email)
+        self.assertTrue(created_user.is_active)
+        self.assertTrue(StudentProfile.objects.filter(user=created_user, roll_number="263588").exists())

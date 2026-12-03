@@ -10,10 +10,11 @@ so that tests run without requiring a live MySQL server.
 from unittest.mock import patch
 from django.test import TestCase, RequestFactory, override_settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
 
 from .decorators import role_required
 from .forms import LoginForm, StudentRegistrationForm
-from .models import Department, StudentProfile, StaffProfile
+from .models import Department, EmailOTP, StudentProfile, StaffProfile
 
 User = get_user_model()
 
@@ -340,7 +341,7 @@ class AuthenticationAndRoleTests(TestCase):
 
     @patch('accounts.services.brevo_email.urllib.request.urlopen')
     def test_public_registration_creates_student_only(self, mock_urlopen):
-        """Public registration creates a pending-verification STUDENT user with unusable password and profile."""
+        """Public registration defers DB User creation until OTP verification, then creates STUDENT only."""
         mock_urlopen.return_value.__enter__.return_value.getcode.return_value = 201
         post_data = {
             'full_name': 'New Student',
@@ -358,11 +359,24 @@ class AuthenticationAndRoleTests(TestCase):
         }
         response = self.client.post('/accounts/register/', post_data, follow=True)
         self.assertEqual(response.status_code, 200)
+        # No DB user entry before OTP authentication
+        self.assertFalse(User.objects.filter(email='newstudent@leaveease.edu').exists())
+
+        otp_rec = EmailOTP.objects.get(email='newstudent@leaveease.edu', is_used=False)
+        raw_otp = '554433'
+        otp_rec.otp_hash = make_password(raw_otp)
+        otp_rec.save(update_fields=['otp_hash'])
+
+        verify_resp = self.client.post(
+            '/accounts/check-email/?email=newstudent@leaveease.edu',
+            {'email': 'newstudent@leaveease.edu', 'otp': raw_otp},
+        )
+        self.assertEqual(verify_resp.status_code, 302)
 
         created_user = User.objects.get(email='newstudent@leaveease.edu')
-        # Role must be strictly STUDENT despite attempted tampering; pending OTP verification
+        # Role must be strictly STUDENT despite attempted tampering
         self.assertEqual(created_user.role, User.Role.STUDENT)
-        self.assertFalse(created_user.is_active)
+        self.assertTrue(created_user.is_active)
         self.assertFalse(created_user.is_password_set)
         self.assertFalse(created_user.is_staff)
         self.assertFalse(created_user.is_superuser)

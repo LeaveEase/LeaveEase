@@ -155,6 +155,10 @@ class LoginForm(forms.Form):
         }),
     )
 
+    def __init__(self, *args, pending_student=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pending_student = pending_student if isinstance(pending_student, dict) else None
+
     def clean(self):
         cleaned = super().clean()
         identifier = (cleaned.get('username') or '').strip()
@@ -170,6 +174,27 @@ class LoginForm(forms.Form):
         )
 
         if existing_user is None:
+            # First-time student verification via Email + 6-digit OTP when pending in session
+            if self.pending_student and (self.pending_student.get('email') or '').lower() == identifier.lower():
+                from accounts.services.otp_service import verify_otp
+                pending_email = self.pending_student['email']
+                is_valid, msg, _ = verify_otp(pending_email, secret)
+                if not is_valid:
+                    raise forms.ValidationError(
+                        msg or 'Invalid or expired 6-digit verification OTP. If your code expired, please request a new one.'
+                    )
+                try:
+                    created_user = StudentRegistrationForm.create_student_from_payload(
+                        self.pending_student,
+                        is_active=True,
+                    )
+                except forms.ValidationError as exc:
+                    raise forms.ValidationError(exc.messages[0] if exc.messages else 'Registration could not be completed.')
+                cleaned['user'] = created_user
+                cleaned['requires_password_setup'] = True
+                cleaned['consumed_pending_student'] = True
+                return cleaned
+
             # Surface safe status messages for pending or rejected public staff registrations
             staff_req = (
                 StaffRegistrationRequest.objects
@@ -624,22 +649,50 @@ class StudentRegistrationForm(forms.Form):
     def clean_whatsapp_number(self):
         return validate_indian_mobile(self.cleaned_data['whatsapp_number'])
 
-    def save(self):
+    def to_pending_payload(self) -> dict:
+        """Return a JSON-serializable registration payload without writing to the database."""
+        cd = self.cleaned_data
+        return {
+            'full_name': cd['full_name'],
+            'email': cd['email'],
+            'roll_number': cd['roll_number'],
+            'department_id': cd['department'].pk,
+            'academic_year': cd['academic_year'],
+            'section': cd['section'],
+            'batch': cd['batch'],
+            'whatsapp_number': cd['whatsapp_number'],
+        }
+
+    @classmethod
+    def create_student_from_payload(cls, payload: dict, *, is_active: bool = True):
+        """
+        Persist User, StudentProfile, and initial AttendanceRecord atomically
+        once OTP verification has succeeded.
+        """
         from attendance.models import AttendanceRecord
 
-        cd = self.cleaned_data
-        first_name, last_name = split_full_name(cd['full_name'])
-        email = cd['email']
+        email = (payload.get('email') or '').strip().lower()
+        roll_number = (payload.get('roll_number') or '').strip()
+        department = Department.objects.filter(pk=payload.get('department_id')).first()
+        if not department:
+            raise forms.ValidationError('Selected department no longer exists. Please register again.')
+
+        first_name, last_name = split_full_name(payload.get('full_name', ''))
         username = generate_unique_username(email)
 
         with transaction.atomic():
+            if User.objects.filter(email__iexact=email).exists():
+                raise forms.ValidationError('An account with this institutional email is already registered.')
+            if StudentProfile.objects.filter(roll_number__iexact=roll_number).exists():
+                raise forms.ValidationError('A student with this Roll No is already registered.')
+
             user = User(
                 username=username,
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
                 role=User.Role.STUDENT,
-                is_active=False,  # Pending OTP verification
+                is_active=is_active,
                 is_password_set=False,
                 is_staff=False,
                 is_superuser=False,
@@ -649,12 +702,12 @@ class StudentRegistrationForm(forms.Form):
 
             profile = StudentProfile.objects.create(
                 user=user,
-                department=cd['department'],
-                roll_number=cd['roll_number'],
-                academic_year=cd['academic_year'],
-                section=cd['section'],
-                batch=cd['batch'],
-                whatsapp_number=cd['whatsapp_number'],
+                department=department,
+                roll_number=roll_number,
+                academic_year=payload['academic_year'],
+                section=payload['section'],
+                batch=payload['batch'],
+                whatsapp_number=payload['whatsapp_number'],
                 mentor=None,
                 class_teacher=None,
             )
@@ -665,6 +718,9 @@ class StudentRegistrationForm(forms.Form):
             )
 
         return user
+
+    def save(self):
+        return self.create_student_from_payload(self.to_pending_payload(), is_active=False)
 
 
 FinalStudentRegistrationForm = StudentRegistrationForm

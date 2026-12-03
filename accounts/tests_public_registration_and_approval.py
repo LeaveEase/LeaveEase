@@ -134,21 +134,43 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
         payload = json.loads(req_obj.data.decode("utf-8"))
         self.assertEqual(payload["to"][0]["email"], "riya.kulkarni@asmedu.org")
 
-        # User exists in pending-verification state (is_active=False, is_password_set=False)
-        student = User.objects.get(email="riya.kulkarni@asmedu.org")
-        self.assertFalse(student.is_active)
-        self.assertFalse(student.is_password_set)
-        self.assertFalse(student.has_usable_password())
-        self.assertIsNone(student.student_profile.mentor)
-        self.assertIsNone(student.student_profile.class_teacher)
+        # Strictly NO User, StudentProfile, or AttendanceRecord exists in DB prior to OTP authentication
+        self.assertFalse(User.objects.filter(email="riya.kulkarni@asmedu.org").exists())
+        self.assertFalse(StudentProfile.objects.filter(roll_number="263101").exists())
 
-        # Set deterministic OTP hash for verification test
+        # Submitting registration again with same email before OTP verification stays clean (no duplicate block)
+        retry_resp = self.client.post(
+            reverse("accounts:register_student"),
+            {
+                "full_name": "Riya Kulkarni",
+                "email": "riya.kulkarni@asmedu.org",
+                "roll_number": "263101",
+                "department": self.dept.id,
+                "academic_year": "1st Year",
+                "section": "A",
+                "batch": "2026-2028",
+                "whatsapp_number": "9876543210",
+                "terms_accepted": "on",
+            },
+        )
+        self.assertEqual(retry_resp.status_code, 302)
+        self.assertIn(reverse("accounts:check_email"), retry_resp.url)
+        self.assertFalse(User.objects.filter(email="riya.kulkarni@asmedu.org").exists())
+
+        # Wrong OTP login attempt must also leave DB free of unauthenticated user entries
         otp_rec = EmailOTP.objects.get(email="riya.kulkarni@asmedu.org", is_used=False)
         raw_otp = "246810"
         otp_rec.otp_hash = make_password(raw_otp)
         otp_rec.save(update_fields=["otp_hash"])
 
-        # First-time login with email + 6-digit OTP activates account and creates restricted session
+        bad_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": "riya.kulkarni@asmedu.org", "password": "999999"},
+        )
+        self.assertEqual(bad_login.status_code, 200)
+        self.assertFalse(User.objects.filter(email="riya.kulkarni@asmedu.org").exists())
+
+        # First-time login with email + valid 6-digit OTP creates active User & StudentProfile and creates restricted session
         login_resp = self.client.post(
             reverse("accounts:login"),
             {
@@ -159,7 +181,10 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
         self.assertEqual(login_resp.status_code, 302)
         self.assertIn(reverse("accounts:set_password"), login_resp.url)
 
-        student.refresh_from_db()
+        student = User.objects.get(email="riya.kulkarni@asmedu.org")
+        self.assertFalse(student.has_usable_password())
+        self.assertIsNone(student.student_profile.mentor)
+        self.assertIsNone(student.student_profile.class_teacher)
         otp_rec.refresh_from_db()
         self.assertTrue(student.is_active)
         self.assertTrue(otp_rec.is_used)
@@ -612,11 +637,21 @@ class PublicRegistrationAndApprovalTestSuite(TestCase):
                 "mentor": self.hod_user.id,
             },
         )
+        self.assertFalse(User.objects.filter(email="tamper.student@asmedu.org").exists())
+        otp_rec = EmailOTP.objects.get(email="tamper.student@asmedu.org", is_used=False)
+        raw_otp = "778899"
+        otp_rec.otp_hash = make_password(raw_otp)
+        otp_rec.save(update_fields=["otp_hash"])
+        self.client.post(
+            f"{reverse('accounts:check_email')}?email=tamper.student@asmedu.org",
+            {"email": "tamper.student@asmedu.org", "otp": raw_otp},
+        )
         u = User.objects.get(email="tamper.student@asmedu.org")
         self.assertEqual(u.role, User.Role.STUDENT)
         self.assertFalse(u.is_staff)
         self.assertFalse(u.is_superuser)
         self.assertIsNone(u.student_profile.mentor)
+        self.client.logout()
 
         # 2. Public staff applicant requesting HOD only creates PENDING_EMAIL_VERIFICATION request, no User
         self.client.post(
