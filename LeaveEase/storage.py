@@ -9,10 +9,11 @@ while transparently supporting local FileSystemStorage in development and tests.
 """
 
 import json
+import logging
 import mimetypes
 import os
 import posixpath
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -21,6 +22,8 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import Storage
 from django.http import FileResponse, Http404
 from django.utils.deconstruct import deconstructible
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_storage_name(name: str) -> str:
@@ -47,10 +50,16 @@ def _resolve_supabase_url() -> str:
 
 
 def _resolve_supabase_key() -> str:
-    return (
-        os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '').strip()
-        or os.environ.get('SUPABASE_SECRET_KEY', '').strip()
-    )
+    for var_name in (
+        'SUPABASE_SERVICE_ROLE_KEY',
+        'SUPABASE_SECRET_KEY',
+        'SUPABASE_SERVICE_KEY',
+        'SUPABASE_KEY',
+    ):
+        val = os.environ.get(var_name, '').strip().strip('"').strip("'")
+        if val:
+            return val
+    return ''
 
 
 def _resolve_supabase_bucket() -> str:
@@ -113,8 +122,18 @@ class SupabaseStorage(Storage):
             with urlopen(req, timeout=20) as resp:
                 data = resp.read()
         except HTTPError as exc:
+            err_body = exc.read().decode('utf-8', errors='replace')
+            logger.error(
+                "Supabase Storage GET %s failed (%d): %s",
+                self._object_url(name),
+                exc.code,
+                err_body,
+            )
             if exc.code in (400, 404):
                 raise FileNotFoundError(f'Object not found in Supabase Storage: {name}') from exc
+            raise
+        except URLError as exc:
+            logger.error("Supabase Storage network error for %s: %s", name, exc.reason)
             raise
         return ContentFile(data, name=posixpath.basename(_normalize_storage_name(name)))
 

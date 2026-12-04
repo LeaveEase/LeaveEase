@@ -281,20 +281,33 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 WHITENOISE_USE_FINDERS = True
 WHITENOISE_MANIFEST_STRICT = False
 
+_SUPABASE_KEY_PRESENT = any(
+    os.environ.get(k, '').strip().strip('"').strip("'")
+    for k in (
+        'SUPABASE_SERVICE_ROLE_KEY',
+        'SUPABASE_SECRET_KEY',
+        'SUPABASE_SERVICE_KEY',
+        'SUPABASE_KEY',
+    )
+)
+
 _SUPABASE_STORAGE_ENABLED = bool(
     (
         os.environ.get('VERCEL') == '1'
         or os.environ.get('USE_SUPABASE_STORAGE', '').lower() in ('true', '1', 'yes')
     )
-    and (
-        os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '').strip()
-        or os.environ.get('SUPABASE_SECRET_KEY', '').strip()
-    )
+    and _SUPABASE_KEY_PRESENT
     and (
         os.environ.get('SUPABASE_URL', '').strip()
         or 'pooler.supabase.com' in os.environ.get('DATABASE_URL', '')
     )
 )
+
+if os.environ.get('VERCEL') == '1' and not _SUPABASE_STORAGE_ENABLED:
+    sys.stderr.write(
+        "WARNING: Supabase Storage is DISABLED on Vercel because SUPABASE_SERVICE_ROLE_KEY "
+        "is missing in Vercel Environment Variables; uploads will use ephemeral /tmp/media.\n"
+    )
 
 _DEFAULT_STORAGE_BACKEND = (
     "LeaveEase.storage.SupabaseStorage"
