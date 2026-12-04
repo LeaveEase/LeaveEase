@@ -169,6 +169,36 @@ class PublicWebsiteTests(TestCase):
         self.assertEqual(fav_resp.status_code, 302)
         self.assertIn('/static/images/asm_logo.png', fav_resp['Location'])
 
+    def test_dashboard_renders_responsive_mobile_sidebar_controls(self):
+        """Authenticated dashboard templates render mobile/tablet drawer toggle, sidebar, and backdrop."""
+        from accounts.models import Department
+        from students.models import StudentProfile
+
+        dept = Department.objects.create(name='MCA', code='MCA')
+        student_user = User.objects.create_user(
+            username='mobile_student',
+            email='mobile@asmedu.org',
+            password='Password123!',
+            role=User.Role.STUDENT,
+            is_password_set=True,
+        )
+        StudentProfile.objects.create(
+            user=student_user,
+            department=dept,
+            roll_number='263777',
+            batch='2026-2028',
+            section='A',
+            whatsapp_number='9876543210',
+        )
+        self.client.force_login(student_user)
+        resp = self.client.get('/students/')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'id="sidebarToggleBtn"')
+        self.assertContains(resp, 'id="dashboardSidebar"')
+        self.assertContains(resp, 'id="sidebarBackdrop"')
+        self.assertContains(resp, 'id="sidebarCloseBtn"')
+        self.assertContains(resp, 'style.css?v=20261204_1')
+
 
 class _MockHTTPResponse:
     def __init__(self, status=200, body=b'', headers=None):

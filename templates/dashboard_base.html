@@ -4,16 +4,22 @@
 {% block body %}
 <div class="page-wrapper">
 
+    <!-- Mobile / Tablet Sidebar Backdrop -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
     <!-- Sidebar -->
-    <aside class="sidebar">
-        <div class="sidebar__brand" style="display: flex; align-items: center; gap: 10px; padding: 14px 18px;">
-            <img src="{% static 'images/asm_logo.png' %}" alt="ASM Logo" style="height: 38px; width: auto; object-fit: contain;">
-            <div>
-                <div style="font-size: 1.15rem; font-weight: 800; line-height: 1.1; letter-spacing: -0.3px;">
-                    <span style="color: #0072bc;">Leave</span><span style="color: rgb(72, 187, 120);">Ease</span>
+    <aside class="sidebar" id="dashboardSidebar" aria-label="Primary Navigation">
+        <div class="sidebar__brand" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <img src="{% static 'images/asm_logo.png' %}" alt="ASM Logo" style="height: 38px; width: auto; object-fit: contain;">
+                <div>
+                    <div style="font-size: 1.15rem; font-weight: 800; line-height: 1.1; letter-spacing: -0.3px;">
+                        <span style="color: #0072bc;">Leave</span><span style="color: rgb(72, 187, 120);">Ease</span>
+                    </div>
+                    <div style="font-size: 0.65rem; font-weight: 700; color: #64748b; letter-spacing: 0.5px;">ASM INSTITUTION</div>
                 </div>
-                <div style="font-size: 0.65rem; font-weight: 700; color: #64748b; letter-spacing: 0.5px;">ASM INSTITUTION</div>
             </div>
+            <button type="button" class="sidebar__close" id="sidebarCloseBtn" aria-label="Close navigation menu">&times;</button>
         </div>
         <ul class="sidebar__nav">
             {% block sidebar_nav %}{% endblock %}
@@ -26,10 +32,17 @@
     <!-- Main -->
     <div class="main-content">
         <header class="header">
-            <h1 class="header__title">{% block page_title %}Dashboard{% endblock %}</h1>
+            <div class="header__left">
+                <button type="button" class="sidebar-toggle" id="sidebarToggleBtn" aria-label="Open navigation menu" aria-controls="dashboardSidebar" aria-expanded="false">
+                    <span class="sidebar-toggle__bar"></span>
+                    <span class="sidebar-toggle__bar"></span>
+                    <span class="sidebar-toggle__bar"></span>
+                </button>
+                <h1 class="header__title">{% block page_title %}Dashboard{% endblock %}</h1>
+            </div>
             <div class="header__user">
                 {% if request.user.is_class_teacher %}
-                <div style="display: flex; gap: 6px; align-items: center; margin-right: 8px;">
+                <div class="header__role-switch">
                     <a href="{% url 'staff:teacher_overview' %}" class="btn btn--sm {% if '/staff/teacher/' in request.path %}btn--primary{% else %}btn--outline{% endif %}" style="padding: 4px 8px; font-size: 0.75rem;">
                         &#127979; Class Teacher
                     </a>
@@ -38,8 +51,8 @@
                     </a>
                 </div>
                 {% endif %}
-                <span>{{ request.user.get_full_name|default:request.user.username }}</span>
-                <a href="{% url 'accounts:logout' %}">Logout</a>
+                <span class="header__username">{{ request.user.get_full_name|default:request.user.username }}</span>
+                <a href="{% url 'accounts:logout' %}" class="header__logout">Logout</a>
             </div>
         </header>
 
@@ -57,5 +70,56 @@
     </div>
 
 </div>
+<script>
+(function () {
+    var sidebar = document.getElementById('dashboardSidebar');
+    var backdrop = document.getElementById('sidebarBackdrop');
+    var toggleBtn = document.getElementById('sidebarToggleBtn');
+    var closeBtn = document.getElementById('sidebarCloseBtn');
+    if (!sidebar || !backdrop || !toggleBtn) return;
+
+    function setOpen(open) {
+        sidebar.classList.toggle('is-open', open);
+        backdrop.classList.toggle('is-open', open);
+        document.body.classList.toggle('sidebar-drawer-open', open);
+        toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        backdrop.setAttribute('aria-hidden', open ? 'false' : 'true');
+    }
+
+    toggleBtn.addEventListener('click', function () {
+        setOpen(!sidebar.classList.contains('is-open'));
+    });
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', function () {
+            setOpen(false);
+        });
+    }
+
+    backdrop.addEventListener('click', function () {
+        setOpen(false);
+    });
+
+    sidebar.querySelectorAll('.sidebar__nav a').forEach(function (link) {
+        link.addEventListener('click', function () {
+            if (window.innerWidth <= 1024) {
+                setOpen(false);
+            }
+        });
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && sidebar.classList.contains('is-open')) {
+            setOpen(false);
+        }
+    });
+
+    window.addEventListener('resize', function () {
+        if (window.innerWidth > 1024 && sidebar.classList.contains('is-open')) {
+            setOpen(false);
+        }
+    });
+})();
+</script>
 {% endblock %}
 
