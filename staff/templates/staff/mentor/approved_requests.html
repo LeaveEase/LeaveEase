@@ -1,80 +1,8 @@
 {% extends "staff/mentor/base_mentor.html" %}
 
-{% block title %}Approved Requests (Mentor Verified) – LeaveEase{% endblock %}
-{% block page_title %}Approved Leave Requests{% endblock %}
+{% block title %}{{ page_heading }} – LeaveEase{% endblock %}
+{% block page_title %}Approved Leave Records{% endblock %}
 
 {% block content %}
-<div class="card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-        <div>
-            <h3 class="card__title" style="margin-bottom: 4px;">{{ page_heading }}</h3>
-            <p style="font-size: 0.85rem; color: var(--color-gray-500); margin: 0;">
-                Leave applications from your mentored students that you have approved at Stage 1.
-            </p>
-        </div>
-        <span class="badge badge--approved" style="font-size: 0.9rem; padding: 6px 14px;">
-            {{ total_count }} Approved by You
-        </span>
-    </div>
-
-    {% if applications %}
-    <div class="table-wrapper">
-        <table>
-            <thead>
-                <tr>
-                    <th>App ID</th>
-                    <th>Student Name</th>
-                    <th>Roll No</th>
-                    <th>Sec</th>
-                    <th>Leave Dates</th>
-                    <th>Type</th>
-                    <th>Mentor Remarks</th>
-                    <th>Current Status</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for leave in applications %}
-                <tr>
-                    <td><strong>#{{ leave.id }}</strong></td>
-                    <td>{{ leave.student.user.get_full_name }}</td>
-                    <td><code>{{ leave.student.roll_number }}</code></td>
-                    <td>{{ leave.student.section }}</td>
-                    <td>{{ leave.from_date|date:"d M" }} – {{ leave.to_date|date:"d M Y" }} ({{ leave.total_days }}d)</td>
-                    <td>{{ leave.get_leave_type_display }}</td>
-                    <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        {% for app_step in leave.approvals.all %}
-                            {% if app_step.level == 'MENTOR' %}
-                                {{ app_step.remark|default:"Approved" }}
-                            {% endif %}
-                        {% endfor %}
-                    </td>
-                    <td>
-                        {% if leave.status == 'APPROVED' %}
-                            <span class="badge badge--approved">Approved (Final)</span>
-                        {% elif leave.status == 'PENDING_TEACHER' %}
-                            <span class="badge badge--pending">Stage 2: Pending Class Teacher</span>
-                        {% elif leave.status == 'PENDING_HOD' %}
-                            <span class="badge badge--pending">Stage 3: Pending HOD</span>
-                        {% elif leave.status == 'REJECTED' %}
-                            <span class="badge badge--rejected">Rejected ({{ leave.get_rejection_stage_display }})</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <a href="{% url 'staff:mentor_application_detail' leave.pk %}" class="btn btn--outline btn--sm">
-                            View Details
-                        </a>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#128203;</div>
-        <p class="empty-state__text">You have not approved any leave requests yet.</p>
-    </div>
-    {% endif %}
-</div>
+{% include "staff/leave_records/_approved_records_body.html" %}
 {% endblock %}

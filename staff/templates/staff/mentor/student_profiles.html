@@ -27,7 +27,6 @@
                     <th>Department</th>
                     <th>Batch / Sec</th>
                     <th>WhatsApp Contact</th>
-                    <th>Attendance</th>
                     <th>Class Teacher</th>
                     <th>Leaves Lodged</th>
                     <th>Action</th>
@@ -52,18 +51,6 @@
                     <td>{{ student.department.code }}</td>
                     <td>{{ student.batch }} ({{ student.section }})</td>
                     <td>{{ student.whatsapp_number }}</td>
-                    <td>
-                        {% if student.attendance_record %}
-                            <span style="font-weight: 700; color: {% if student.attendance_record.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                                {{ student.attendance_record.percentage }}%
-                            </span>
-                            {% if student.attendance_record.is_low_attendance %}
-                                <br><small style="color: var(--color-danger); font-size: 0.75rem;">Below 75%</small>
-                            {% endif %}
-                        {% else %}
-                            <span style="color: var(--color-gray-500);">N/A</span>
-                        {% endif %}
-                    </td>
                     <td>{{ student.class_teacher.get_full_name|default:"Not Assigned" }}</td>
                     <td>
                         <span class="badge badge--outline">{{ student.leave_count|default:0 }}</span>

@@ -2,9 +2,19 @@
 
 {% block sidebar_nav %}
 <li><a href="{% url 'staff:mentor_overview' %}" class="{% if active_section == 'overview' %}active{% endif %}">Overview</a></li>
-<li><a href="{% url 'staff:mentor_pending' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Requests</a></li>
-<li><a href="{% url 'staff:mentor_approved' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Requests</a></li>
-<li><a href="{% url 'staff:mentor_rejected' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Requests</a></li>
+
+<li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
+    Leave Management
+</li>
+<li><a href="{% url 'staff:mentor_pending' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Leave Applications</a></li>
+<li><a href="{% url 'staff:mentor_approved' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Leave Records</a></li>
+<li><a href="{% url 'staff:mentor_rejected' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Leave Records</a></li>
+<li><a href="{% url 'staff:mentor_monthly_report' %}" class="{% if active_section == 'monthly_report' %}active{% endif %}">Monthly Leave Report</a></li>
+<li><a href="{% url 'staff:mentor_three_month_report' %}" class="{% if active_section == 'three_month_report' %}active{% endif %}">Three-Month Leave Report</a></li>
+
+<li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
+    Student Directory
+</li>
 <li><a href="{% url 'staff:mentor_students' %}" class="{% if active_section == 'students' %}active{% endif %}">Student Profiles</a></li>
 {% if request.user.is_class_teacher %}
 <li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
@@ -17,10 +27,5 @@
     </a>
 </li>
 {% endif %}
-<li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
-    Attendance Tracking
-</li>
-<li><a href="{% url 'attendance:overview' %}">Attendance Records</a></li>
-<li><a href="{% url 'attendance:red_list' %}" style="color: var(--color-danger); font-weight: 600;">&#9888; Red List (&lt;75%)</a></li>
 <li><a href="{% url 'accounts:profile' %}" class="{% if active_section == 'profile' %}active{% endif %}">My Profile</a></li>
 {% endblock %}

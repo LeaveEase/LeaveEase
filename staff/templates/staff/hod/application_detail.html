@@ -8,15 +8,6 @@
     <a href="{% url 'staff:hod_pending' %}" class="btn btn--outline btn--sm">&larr; Back to Pending Approvals</a>
 </div>
 
-<!-- Low Attendance Warning if < 75% -->
-{% if attendance and attendance.is_low_attendance %}
-<div class="alert alert--danger" style="margin-bottom: 20px;">
-    <strong>&#9888; Low Attendance Alert:</strong>
-    Student <strong>{{ student.user.get_full_name }}</strong> currently has an attendance of <strong>{{ attendance.percentage }}%</strong>
-    ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended), which is strictly below the minimum institutional threshold of 75%.
-</div>
-{% endif %}
-
 <!-- Application Overview Banner -->
 <div class="card" style="margin-bottom: 24px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
@@ -91,33 +82,9 @@
                 </div>
             </div>
 
-            <div class="form-group">
+            <div class="form-group" style="margin-bottom: 0;">
                 <label>Assigned Class Teacher</label>
                 <p>{{ student.class_teacher.get_full_name|default:"Not Assigned" }}</p>
-            </div>
-
-            <!-- Attendance Standing -->
-            <div style="border-top: 1px solid var(--color-gray-200); padding-top: 12px; margin-top: 10px;">
-                <label style="font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 600;">
-                    Attendance Standing
-                </label>
-                <div style="display: flex; align-items: baseline; gap: 10px; margin-top: 4px;">
-                    {% if attendance %}
-                        <span style="font-size: 1.3rem; font-weight: 800; color: {% if attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                            {{ attendance.percentage }}%
-                        </span>
-                        <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                            ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended)
-                        </span>
-                        {% if attendance.is_low_attendance %}
-                            <span style="background: var(--color-danger-light); color: var(--color-danger); padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">
-                                Low Attendance (&lt;75%)
-                            </span>
-                        {% endif %}
-                    {% else %}
-                        <span style="color: var(--color-gray-500);">No attendance record available</span>
-                    {% endif %}
-                </div>
             </div>
         </div>
 

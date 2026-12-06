@@ -20,7 +20,6 @@
 {% endif %}
 <li><a href="{% url 'calendar_management:teaching_days' %}" class="{% if active_section == 'calendar_teaching_days' %}active{% endif %}">Teaching Days</a></li>
 <li><a href="{% url 'calendar_management:holidays' %}" class="{% if active_section == 'calendar_holidays' %}active{% endif %}">Holidays</a></li>
-<li><a href="{% url 'attendance:overview' %}">Attendance Module &rarr;</a></li>
 <li><a href="{% url 'accounts:profile' %}">My Profile</a></li>
 {% endblock %}
 

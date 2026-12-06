@@ -4,6 +4,7 @@
 {% block page_title %}Pending Final Approvals (Stage 3: Head of Department){% endblock %}
 
 {% block content %}
+{% include "staff/leave_records/_nav_tabs.html" %}
 <div class="card" style="margin-bottom: 24px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
         <div>
@@ -70,11 +71,6 @@
                     <td><strong>#{{ app.id }}</strong></td>
                     <td>
                         <strong>{{ app.student.user.get_full_name }}</strong>
-                        {% if app.student.attendance_record and app.student.attendance_record.is_low_attendance %}
-                            <span class="badge badge--rejected" style="font-size: 0.65rem; display: block; margin-top: 2px;">
-                                &lt;75% Attn ({{ app.student.attendance_record.percentage }}%)
-                            </span>
-                        {% endif %}
                     </td>
                     <td><code>{{ app.student.roll_number }}</code></td>
                     <td>Sec {{ app.student.section }}</td>

@@ -2,7 +2,7 @@
 staff/forms.py
 ==============
 Forms for faculty reviews, mentor decisions, class teacher approvals,
-HOD final reviews, academic calendar management, and attendance updates.
+HOD final reviews, and academic calendar management.
 """
 
 from django import forms
@@ -17,7 +17,6 @@ from accounts.forms import (
     validate_person_name,
 )
 from accounts.models import Department, User
-from attendance.models import AttendanceRecord
 from calendar_management.models import AcademicCalendar
 from leave_management.models import Approval
 from staff.models import (
@@ -161,30 +160,6 @@ class AcademicCalendarForm(forms.ModelForm):
 
         if start_date and end_date and end_date < start_date:
             self.add_error('end_date', 'End Date cannot be earlier than Start Date.')
-
-        return cleaned_data
-
-
-class AttendanceRecordForm(forms.ModelForm):
-    """
-    Form for HOD to manually adjust student attendance numbers.
-    """
-
-    class Meta:
-        model = AttendanceRecord
-        fields = ['total_classes', 'attended_classes']
-        widgets = {
-            'total_classes': forms.NumberInput(attrs={'class': 'form-input', 'min': 1}),
-            'attended_classes': forms.NumberInput(attrs={'class': 'form-input', 'min': 0}),
-        }
-
-    def clean(self):
-        cleaned_data = super().clean()
-        total = cleaned_data.get('total_classes')
-        attended = cleaned_data.get('attended_classes')
-
-        if total is not None and attended is not None and attended > total:
-            self.add_error('attended_classes', 'Attended classes cannot exceed total scheduled classes.')
 
         return cleaned_data
 

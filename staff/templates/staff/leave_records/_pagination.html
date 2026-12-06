@@ -1,0 +1,22 @@
+{% if page_obj and page_obj.has_other_pages %}
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-gray-200);">
+    <span style="font-size: 0.85rem; color: var(--color-gray-500);">
+        Showing page <strong>{{ page_obj.number }}</strong> of <strong>{{ page_obj.paginator.num_pages }}</strong> ({{ page_obj.paginator.count }} total record{{ page_obj.paginator.count|pluralize }})
+    </span>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+        {% if page_obj.has_previous %}
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" class="btn btn--outline btn--sm">&larr; Previous</a>
+        {% endif %}
+        {% for num in page_obj.paginator.page_range %}
+            {% if num == page_obj.number %}
+                <span class="btn btn--primary btn--sm" style="cursor: default;">{{ num }}</span>
+            {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
+                <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}page={{ num }}" class="btn btn--outline btn--sm">{{ num }}</a>
+            {% endif %}
+        {% endfor %}
+        {% if page_obj.has_next %}
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}page={{ page_obj.next_page_number }}" class="btn btn--outline btn--sm">Next &rarr;</a>
+        {% endif %}
+    </div>
+</div>
+{% endif %}

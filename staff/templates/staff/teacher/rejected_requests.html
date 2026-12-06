@@ -1,78 +1,8 @@
 {% extends "staff/teacher/base_teacher.html" %}
 
-{% block title %}Rejected Leave Requests – LeaveEase{% endblock %}
-{% block page_title %}Rejected Requests{% endblock %}
+{% block title %}{{ page_heading }} – LeaveEase{% endblock %}
+{% block page_title %}Rejected Leave Records{% endblock %}
 
 {% block content %}
-<div class="card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-        <div>
-            <h3 class="card__title" style="margin-bottom: 4px;">{{ page_heading }}</h3>
-            <p style="font-size: 0.85rem; color: var(--color-gray-500); margin: 0;">
-                Showing leave requests rejected by you at the Class Teacher stage (Stage 2).
-            </p>
-        </div>
-        <span class="badge badge--rejected" style="font-size: 0.9rem; padding: 6px 14px;">
-            {{ total_count }} Rejected Request(s)
-        </span>
-    </div>
-
-    {% if applications %}
-    <div class="table-wrapper">
-        <table>
-            <thead>
-                <tr>
-                    <th>App ID</th>
-                    <th>Student Name</th>
-                    <th>Roll No</th>
-                    <th>Section</th>
-                    <th>Leave Dates</th>
-                    <th>Original Reason</th>
-                    <th>Your Rejection Remarks</th>
-                    <th>Rejection Date</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for leave in applications %}
-                <tr>
-                    <td><strong>#{{ leave.id }}</strong></td>
-                    <td>
-                        <span style="font-weight: 600;">{{ leave.student.user.get_full_name }}</span>
-                    </td>
-                    <td><code>{{ leave.student.roll_number }}</code></td>
-                    <td>{{ leave.student.section }}</td>
-                    <td>{{ leave.from_date|date:"d M" }} &ndash; {{ leave.to_date|date:"d M Y" }}</td>
-                    <td style="max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{{ leave.reason }}">
-                        {{ leave.reason|truncatewords:5 }}
-                    </td>
-                    <td style="max-width: 220px; color: var(--color-danger); font-weight: 500;">
-                        {% for app_record in leave.approvals.all %}
-                            {% if app_record.level == 'CLASS_TEACHER' %}
-                                {{ app_record.remark }}
-                            {% endif %}
-                        {% endfor %}
-                    </td>
-                    <td>{{ leave.updated_at|date:"d M Y, h:i A" }}</td>
-                    <td>
-                        <a href="{% url 'staff:teacher_application_detail' leave.pk %}" class="btn btn--outline btn--sm">
-                            View Details
-                        </a>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#10003;</div>
-        <p class="empty-state__text">No leave requests rejected by you at the Class Teacher stage.</p>
-        <div style="margin-top: 14px;">
-            <a href="{% url 'staff:teacher_overview' %}" class="btn btn--outline btn--sm">&larr; Return to Overview</a>
-        </div>
-    </div>
-    {% endif %}
-</div>
+{% include "staff/leave_records/_rejected_records_body.html" %}
 {% endblock %}
-

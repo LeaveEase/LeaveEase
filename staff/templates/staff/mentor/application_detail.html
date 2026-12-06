@@ -38,7 +38,16 @@
     <div>
         <!-- Student Academic Profile Card -->
         <div class="card" style="margin-bottom: 24px;">
-            <h3 class="card__title">Applicant Student Profile</h3>
+            <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
+                <div class="profile-avatar profile-avatar--md">
+                    {% if student.profile_photo %}
+                        <img src="{% url 'students:student_photo' student.pk %}?v={{ student.profile_photo.name|urlencode }}" alt="{{ student.user.get_full_name }}">
+                    {% else %}
+                        {{ student.user.first_name|slice:":1"|default:"S"|upper }}
+                    {% endif %}
+                </div>
+                <h3 class="card__title" style="margin: 0;">Applicant Student Profile</h3>
+            </div>
             <div class="form-row">
                 <div class="form-group">
                     <label>Full Name</label>
@@ -73,30 +82,6 @@
                 <div class="form-group">
                     <label>Assigned Class Teacher</label>
                     <p>{{ student.class_teacher.get_full_name|default:"Not Assigned" }}</p>
-                </div>
-            </div>
-
-            <!-- Attendance Mini Indicator -->
-            <div style="border-top: 1px solid var(--color-gray-200); padding-top: 12px; margin-top: 10px;">
-                <label style="font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 600;">
-                    Attendance Standing
-                </label>
-                <div style="display: flex; align-items: baseline; gap: 10px; margin-top: 4px;">
-                    {% if attendance %}
-                        <span style="font-size: 1.3rem; font-weight: 800; color: {% if attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                            {{ attendance.percentage }}%
-                        </span>
-                        <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                            ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended)
-                        </span>
-                        {% if attendance.is_low_attendance %}
-                            <span style="background: var(--color-danger-light); color: var(--color-danger); padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">
-                                Low Attendance
-                            </span>
-                        {% endif %}
-                    {% else %}
-                        <span style="color: var(--color-gray-500);">No attendance record available</span>
-                    {% endif %}
                 </div>
             </div>
         </div>
@@ -287,58 +272,64 @@
 
         <!-- Stage 2: Class Teacher -->
         <div class="timeline__item">
-            {% with teacher_app=approvals.1 %}
-                {% if teacher_app %}
-                    <div class="timeline__dot {% if teacher_app.decision == 'APPROVED' %}timeline__dot--approved{% else %}timeline__dot--rejected{% endif %}"></div>
-                    <div class="timeline__title" style="color: {% if teacher_app.decision == 'APPROVED' %}var(--color-success){% else %}var(--color-danger){% endif %};">
-                        Stage 2: {{ teacher_app.get_decision_display }} by Class Teacher ({{ teacher_app.authority.get_full_name }})
-                    </div>
-                    <div class="timeline__meta">
-                        Timestamp: {{ teacher_app.decision_date|date:"d M Y, h:i A" }}
-                    </div>
-                    <div class="timeline__remarks">
-                        <strong>Remarks:</strong> {{ teacher_app.remark|default:"No remarks entered." }}
-                    </div>
-                {% elif application.status == 'PENDING_TEACHER' %}
-                    <div class="timeline__dot timeline__dot--pending"></div>
-                    <div class="timeline__title" style="color: var(--color-warning);">
-                        Stage 2: Awaiting Class Teacher Review
-                    </div>
-                {% else %}
-                    <div class="timeline__dot"></div>
-                    <div class="timeline__title" style="color: var(--color-gray-500);">
-                        Stage 2: Class Teacher Review
-                    </div>
-                {% endif %}
-            {% endwith %}
+            {% if teacher_approval %}
+                <div class="timeline__dot {% if teacher_approval.decision == 'APPROVED' %}timeline__dot--approved{% else %}timeline__dot--rejected{% endif %}"></div>
+                <div class="timeline__title" style="color: {% if teacher_approval.decision == 'APPROVED' %}var(--color-success){% else %}var(--color-danger){% endif %};">
+                    Stage 2: {{ teacher_approval.get_decision_display }} by Class Teacher ({{ teacher_approval.authority.get_full_name }})
+                </div>
+                <div class="timeline__meta">
+                    Timestamp: {{ teacher_approval.decision_date|date:"d M Y, h:i A" }}
+                </div>
+                <div class="timeline__remarks">
+                    <strong>Remarks:</strong> {{ teacher_approval.remark|default:"No remarks entered." }}
+                </div>
+            {% elif application.status == 'PENDING_TEACHER' %}
+                <div class="timeline__dot timeline__dot--pending"></div>
+                <div class="timeline__title" style="color: var(--color-warning);">
+                    Stage 2: Awaiting Class Teacher Review
+                </div>
+            {% elif application.status == 'REJECTED' %}
+                <div class="timeline__dot"></div>
+                <div class="timeline__title" style="color: var(--color-gray-500);">
+                    Stage 2: Class Teacher Review (Halted at earlier stage)
+                </div>
+            {% else %}
+                <div class="timeline__dot"></div>
+                <div class="timeline__title" style="color: var(--color-gray-500);">
+                    Stage 2: Class Teacher Review
+                </div>
+            {% endif %}
         </div>
 
         <!-- Stage 3: HOD -->
         <div class="timeline__item" style="padding-bottom: 0;">
-            {% with hod_app=approvals.2 %}
-                {% if hod_app %}
-                    <div class="timeline__dot {% if hod_app.decision == 'APPROVED' %}timeline__dot--approved{% else %}timeline__dot--rejected{% endif %}"></div>
-                    <div class="timeline__title" style="color: {% if hod_app.decision == 'APPROVED' %}var(--color-success){% else %}var(--color-danger){% endif %};">
-                        Stage 3: {{ hod_app.get_decision_display }} by HOD ({{ hod_app.authority.get_full_name }})
-                    </div>
-                    <div class="timeline__meta">
-                        Timestamp: {{ hod_app.decision_date|date:"d M Y, h:i A" }}
-                    </div>
-                    <div class="timeline__remarks">
-                        <strong>Remarks:</strong> {{ hod_app.remark|default:"No remarks entered." }}
-                    </div>
-                {% elif application.status == 'PENDING_HOD' %}
-                    <div class="timeline__dot timeline__dot--pending"></div>
-                    <div class="timeline__title" style="color: var(--color-warning);">
-                        Stage 3: Awaiting HOD Final Approval
-                    </div>
-                {% else %}
-                    <div class="timeline__dot"></div>
-                    <div class="timeline__title" style="color: var(--color-gray-500);">
-                        Stage 3: HOD Final Approval
-                    </div>
-                {% endif %}
-            {% endwith %}
+            {% if hod_approval %}
+                <div class="timeline__dot {% if hod_approval.decision == 'APPROVED' %}timeline__dot--approved{% else %}timeline__dot--rejected{% endif %}"></div>
+                <div class="timeline__title" style="color: {% if hod_approval.decision == 'APPROVED' %}var(--color-success){% else %}var(--color-danger){% endif %};">
+                    Stage 3: {{ hod_approval.get_decision_display }} by HOD ({{ hod_approval.authority.get_full_name }})
+                </div>
+                <div class="timeline__meta">
+                    Timestamp: {{ hod_approval.decision_date|date:"d M Y, h:i A" }}
+                </div>
+                <div class="timeline__remarks">
+                    <strong>Remarks:</strong> {{ hod_approval.remark|default:"No remarks entered." }}
+                </div>
+            {% elif application.status == 'PENDING_HOD' %}
+                <div class="timeline__dot timeline__dot--pending"></div>
+                <div class="timeline__title" style="color: var(--color-warning);">
+                    Stage 3: Awaiting HOD Final Approval
+                </div>
+            {% elif application.status == 'REJECTED' %}
+                <div class="timeline__dot"></div>
+                <div class="timeline__title" style="color: var(--color-gray-500);">
+                    Stage 3: HOD Final Approval (Halted at earlier stage)
+                </div>
+            {% else %}
+                <div class="timeline__dot"></div>
+                <div class="timeline__title" style="color: var(--color-gray-500);">
+                    Stage 3: HOD Final Approval
+                </div>
+            {% endif %}
         </div>
     </div>
 </div>

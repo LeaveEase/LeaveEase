@@ -1,0 +1,129 @@
+{% include "staff/leave_records/_nav_tabs.html" %}
+
+<div class="card" style="margin-bottom: 20px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+        <div>
+            <h2 style="font-size: 1.25rem; font-weight: 700; margin: 0 0 4px 0;">{{ page_heading }}</h2>
+            <p style="font-size: 0.85rem; color: var(--color-gray-500); margin: 0;">
+                Showing leave applications whose final institutional decision status is <strong>APPROVED</strong> within your authorized scope.
+            </p>
+        </div>
+        <span class="badge badge--approved" style="font-size: 0.9rem; padding: 6px 14px;">
+            {{ total_count }} Final Approved Record{{ total_count|pluralize }}
+        </span>
+    </div>
+
+    <form method="get" action="" style="margin-top: 16px; display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+        <div style="flex: 1; min-width: 220px;">
+            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">
+                Search Student Name or Roll Number
+            </label>
+            <input type="text" name="q" value="{{ search_query }}" placeholder="e.g. 263101, Aarav..." class="form-input" style="width: 100%;">
+        </div>
+        <div style="width: 140px;">
+            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Section</label>
+            <input type="text" name="section" value="{{ section_filter }}" placeholder="e.g. A, B, C" class="form-input" style="width: 100%;">
+        </div>
+        <div style="display: flex; gap: 8px;">
+            <button type="submit" class="btn btn--primary">Filter</button>
+            {% if search_query or section_filter %}
+                <a href="{% url nav_urls.approved %}" class="btn btn--outline">Clear</a>
+            {% endif %}
+        </div>
+    </form>
+</div>
+
+<div class="card">
+    {% if records %}
+    <div class="table-wrapper table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>App ID</th>
+                    <th>Student</th>
+                    <th>Roll No</th>
+                    <th>Department / Course</th>
+                    <th>Year / Batch &amp; Sec</th>
+                    <th>Leave Type</th>
+                    <th>Start Date</th>
+                    <th>End Date</th>
+                    <th>Days</th>
+                    <th>Leave Reason</th>
+                    <th>Final Approval Date</th>
+                    <th>Final Approved By</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in records %}
+                {% with app=row.application st=row.student %}
+                <tr>
+                    <td><strong>#{{ app.id }}</strong></td>
+                    <td>
+                        <div style="display: flex; align-items: center; gap: 10px; min-width: 160px;">
+                            <div class="profile-avatar profile-avatar--sm">
+                                {% if st.profile_photo %}
+                                    <img src="{% url 'students:student_photo' st.pk %}?v={{ st.profile_photo.name|urlencode }}" alt="{{ st.user.get_full_name }}" loading="lazy">
+                                {% else %}
+                                    {{ st.user.first_name|slice:":1"|default:"S"|upper }}
+                                {% endif %}
+                            </div>
+                            <span style="font-weight: 600;">{{ st.user.get_full_name|default:st.user.username }}</span>
+                        </div>
+                    </td>
+                    <td><code>{{ st.roll_number }}</code></td>
+                    <td>
+                        <strong>{{ st.department.code }}</strong>
+                        <br><small style="color: var(--color-gray-500);">{{ st.department.name }}</small>
+                    </td>
+                    <td>
+                        <small>
+                            {{ st.academic_year|default:"-" }} &bull; {{ st.batch }}<br>
+                            Section {{ st.section }}
+                        </small>
+                    </td>
+                    <td>
+                        <span class="badge badge--info">{{ app.get_leave_type_display }}</span>
+                        {% if app.leave_type == 'HALF_DAY' %}
+                            <br><small style="color: var(--color-gray-500);">{{ app.get_half_day_session_display }}</small>
+                        {% endif %}
+                    </td>
+                    <td>{{ app.from_date|date:"d M Y" }}</td>
+                    <td>{{ app.to_date|date:"d M Y" }}</td>
+                    <td><strong>{{ row.total_days_display }} day(s)</strong></td>
+                    <td style="max-width: 200px;">
+                        <span title="{{ app.reason }}" style="display: inline-block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem;">
+                            {{ app.reason }}
+                        </span>
+                    </td>
+                    <td>
+                        <span style="font-size: 0.82rem; color: var(--color-gray-700);">
+                            {{ row.final_approval_date|date:"d M Y, h:i A" }}
+                        </span>
+                    </td>
+                    <td>
+                        <strong>{{ row.final_approved_by }}</strong>
+                    </td>
+                    <td>
+                        <span class="badge badge--approved">Approved</span>
+                    </td>
+                    <td>
+                        <a href="{% url detail_url_name app.pk %}" class="btn btn--outline btn--sm">
+                            View Details
+                        </a>
+                    </td>
+                </tr>
+                {% endwith %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include "staff/leave_records/_pagination.html" %}
+    {% else %}
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128203;</div>
+        <p class="empty-state__text">No final approved leave records found matching the selected criteria.</p>
+    </div>
+    {% endif %}
+</div>

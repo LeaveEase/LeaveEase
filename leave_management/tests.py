@@ -627,22 +627,17 @@ class SecurityAndWorkflowAuditTestCase(TestCase):
 
     # 14. Reports
     def test_14_reports(self):
-        """HOD attendance reports generate metrics for 1_MONTH, 3_MONTH, and 6_MONTH."""
+        """HOD Monthly and Three-Month leave reports render cleanly while attendance reports URL is retired."""
         self.client.login(username='audit_hod', password='Password@123')
-        # 1 month report
-        resp1 = self.client.get(reverse('attendance:reports') + '?period=1_MONTH')
-        self.assertEqual(resp1.status_code, 200)
-        self.assertContains(resp1, 'Monthly (30 Days)')
+        self.assertEqual(self.client.get('/attendance/reports/').status_code, 404)
 
-        # 3 month report
-        resp3 = self.client.get(reverse('attendance:reports') + '?period=3_MONTH')
-        self.assertEqual(resp3.status_code, 200)
-        self.assertContains(resp3, '3-Month (Quarterly)')
+        resp_m = self.client.get(reverse('staff:hod_monthly_report'))
+        self.assertEqual(resp_m.status_code, 200)
+        self.assertContains(resp_m, 'Monthly Leave Report')
 
-        # 6 month report
-        resp6 = self.client.get(reverse('attendance:reports') + '?period=6_MONTH')
-        self.assertEqual(resp6.status_code, 200)
-        self.assertContains(resp6, '6-Month (Semester)')
+        resp_3m = self.client.get(reverse('staff:hod_three_month_report'))
+        self.assertEqual(resp_3m.status_code, 200)
+        self.assertContains(resp_3m, 'Three-Month Leave Report')
 
     # 15. Unauthorized URL access
     def test_15_unauthorized_url_access(self):

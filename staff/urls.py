@@ -13,22 +13,26 @@ urlpatterns = [
     # Fallback staff landing
     path('', views.mentor_overview, name='index'),
 
-    # Mentor Dashboard Routes (5 Core Sections)
+    # Mentor Dashboard Routes
     path('mentor/', views.mentor_overview, name='mentor_overview'),
     path('mentor/pending/', views.mentor_pending_requests, name='mentor_pending'),
     path('mentor/approved/', views.mentor_approved_requests, name='mentor_approved'),
     path('mentor/rejected/', views.mentor_rejected_requests, name='mentor_rejected'),
+    path('mentor/reports/monthly/', views.mentor_monthly_report, name='mentor_monthly_report'),
+    path('mentor/reports/three-month/', views.mentor_three_month_report, name='mentor_three_month_report'),
     path('mentor/students/', views.mentor_student_profiles, name='mentor_students'),
 
     # Detail & Review Routes (Mentor)
     path('mentor/students/<int:pk>/', views.mentor_student_detail, name='mentor_student_detail'),
     path('mentor/application/<int:pk>/', views.mentor_application_detail, name='mentor_application_detail'),
 
-    # Class Teacher Dashboard Routes (5 Core Sections)
+    # Class Teacher Dashboard Routes
     path('teacher/', views.teacher_overview, name='teacher_overview'),
     path('teacher/pending/', views.teacher_pending_requests, name='teacher_pending'),
     path('teacher/approved/', views.teacher_approved_requests, name='teacher_approved'),
     path('teacher/rejected/', views.teacher_rejected_requests, name='teacher_rejected'),
+    path('teacher/reports/monthly/', views.teacher_monthly_report, name='teacher_monthly_report'),
+    path('teacher/reports/three-month/', views.teacher_three_month_report, name='teacher_three_month_report'),
     path('teacher/students/', views.teacher_student_profiles, name='teacher_students'),
 
     # Detail & Review Routes (Class Teacher)
@@ -55,9 +59,9 @@ urlpatterns = [
     path('hod/staff/assign/', views.hod_assign_staff, name='hod_assign_staff'),
     path('hod/calendar/', views.hod_calendar, name='hod_calendar'),
     path('hod/calendar/<int:pk>/delete/', views.hod_calendar_delete, name='hod_calendar_delete'),
-    path('hod/attendance/', views.hod_attendance, name='hod_attendance'),
-    path('hod/attendance/<int:pk>/edit/', views.hod_attendance_edit, name='hod_attendance_edit'),
     path('hod/reports/', views.hod_reports, name='hod_reports'),
+    path('hod/reports/monthly/', views.hod_monthly_report, name='hod_monthly_report'),
+    path('hod/reports/three-month/', views.hod_three_month_report, name='hod_three_month_report'),
 
     # Protected photographs & proof document download
     path('photo/<int:pk>/', views.staff_photo_view, name='staff_photo'),

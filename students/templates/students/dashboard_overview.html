@@ -72,58 +72,28 @@
     {% endif %}
 </div>
 
-<!-- Two-Column Layout: Attendance & Faculty Assignment -->
-<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px;">
-    <!-- Attendance Card -->
-    <div class="card">
-        <h3 class="card__title">Academic Attendance Status</h3>
-        {% if attendance %}
-            <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px;">
-                <span style="font-size: 2.2rem; font-weight: 800; color: {% if attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                    {{ attendance.percentage }}%
-                </span>
-                <span style="color: var(--color-gray-500); font-size: 0.9rem;">
-                    ({{ attendance.attended_classes }} attended / {{ attendance.total_classes }} scheduled)
-                </span>
-            </div>
+<!-- Assigned Leave Authorities -->
+<div class="card" style="margin-bottom: 24px;">
+    <h3 class="card__title">Assigned Leave Authorities</h3>
+    <div class="form-row">
+        <div style="border-left: 3px solid var(--color-primary); padding-left: 12px;">
+            <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-gray-500); font-weight: 600;">
+                Stage 1 Reviewer (Mentor)
+            </span>
+            <p style="font-weight: 600; font-size: 0.95rem; margin-top: 2px;">
+                {{ profile.mentor.get_full_name|default:"Not Assigned" }}
+            </p>
+            <small style="color: var(--color-gray-500);">{{ profile.mentor.email|default:"" }}</small>
+        </div>
 
-            {% if attendance.is_low_attendance %}
-                <div style="background: var(--color-danger-light); color: var(--color-danger); padding: 10px 14px; border-radius: var(--border-radius); font-size: 0.85rem; font-weight: 600;">
-                    &#9888; Warning: Your attendance is below the mandatory 75% college requirement.
-                </div>
-            {% else %}
-                <div style="background: var(--color-success-light); color: var(--color-success); padding: 10px 14px; border-radius: var(--border-radius); font-size: 0.85rem; font-weight: 600;">
-                    &#10003; Good standing: Your attendance is above the 75% minimum threshold.
-                </div>
-            {% endif %}
-        {% else %}
-            <p style="color: var(--color-gray-500);">Attendance tracking record not initialized.</p>
-        {% endif %}
-    </div>
-
-    <!-- Assigned Reviewers Card -->
-    <div class="card">
-        <h3 class="card__title">Assigned Leave Authorities</h3>
-        <div style="display: flex; flex-direction: column; gap: 12px;">
-            <div style="border-left: 3px solid var(--color-primary); padding-left: 12px;">
-                <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-gray-500); font-weight: 600;">
-                    Stage 1 Reviewer (Mentor)
-                </span>
-                <p style="font-weight: 600; font-size: 0.95rem; margin-top: 2px;">
-                    {{ profile.mentor.get_full_name|default:"Not Assigned" }}
-                </p>
-                <small style="color: var(--color-gray-500);">{{ profile.mentor.email|default:"" }}</small>
-            </div>
-
-            <div style="border-left: 3px solid var(--color-primary); padding-left: 12px;">
-                <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-gray-500); font-weight: 600;">
-                    Stage 2 Reviewer (Class Teacher)
-                </span>
-                <p style="font-weight: 600; font-size: 0.95rem; margin-top: 2px;">
-                    {{ profile.class_teacher.get_full_name|default:"Not Assigned" }}
-                </p>
-                <small style="color: var(--color-gray-500);">{{ profile.class_teacher.email|default:"" }}</small>
-            </div>
+        <div style="border-left: 3px solid var(--color-primary); padding-left: 12px;">
+            <span style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-gray-500); font-weight: 600;">
+                Stage 2 Reviewer (Class Teacher)
+            </span>
+            <p style="font-weight: 600; font-size: 0.95rem; margin-top: 2px;">
+                {{ profile.class_teacher.get_full_name|default:"Not Assigned" }}
+            </p>
+            <small style="color: var(--color-gray-500);">{{ profile.class_teacher.email|default:"" }}</small>
         </div>
     </div>
 </div>

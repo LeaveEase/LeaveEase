@@ -29,7 +29,6 @@
                     <th>Section</th>
                     <th>Assigned Mentor</th>
                     <th>WhatsApp Number</th>
-                    <th>Attendance %</th>
                     <th>Leave History</th>
                     <th>Profile Action</th>
                 </tr>
@@ -58,20 +57,6 @@
                     <td><span style="font-weight: 700;">{{ student.section }}</span></td>
                     <td>{{ student.mentor.get_full_name|default:"Not Assigned" }}</td>
                     <td>{{ student.whatsapp_number }}</td>
-                    <td>
-                        {% if student.attendance_record %}
-                            <span style="font-weight: 700; color: {% if student.attendance_record.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                                {{ student.attendance_record.percentage }}%
-                            </span>
-                            {% if student.attendance_record.is_low_attendance %}
-                                <span style="background: var(--color-danger-light); color: var(--color-danger); font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; display: inline-block;">
-                                    &lt;75%
-                                </span>
-                            {% endif %}
-                        {% else %}
-                            <span style="color: var(--color-gray-500);">N/A</span>
-                        {% endif %}
-                    </td>
                     <td>
                         <span style="font-size: 0.85rem; color: var(--color-gray-700);">
                             {{ student.leave_count|default:0 }} application(s)

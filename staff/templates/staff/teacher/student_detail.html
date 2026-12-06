@@ -8,16 +8,6 @@
     <a href="{% url 'staff:teacher_students' %}" class="btn btn--outline btn--sm">&larr; Back to Class Roster</a>
 </div>
 
-<!-- Low Attendance Alert if < 75% -->
-{% if attendance and attendance.is_low_attendance %}
-<div class="alert alert--danger" style="margin-bottom: 20px;">
-    <strong>&#9888; Low Attendance Warning:</strong>
-    This student currently holds an attendance record of <strong>{{ attendance.percentage }}%</strong>
-    ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended),
-    which is below the mandatory institutional requirement of 75%.
-</div>
-{% endif %}
-
 <div class="profile-layout">
     <!-- Academic Profile Card -->
     <div class="card profile-card">
@@ -59,31 +49,8 @@
         </div>
     </div>
 
-    <!-- Attendance & Leave History Column -->
+    <!-- Leave History Column -->
     <div style="display: flex; flex-direction: column; gap: 24px;">
-        <!-- Attendance Stats Card -->
-        <div class="card">
-            <h3 class="card__title">Attendance Record</h3>
-            {% if attendance %}
-            <div class="stats-grid" style="grid-template-columns: repeat(3, 1fr); margin-top: 14px;">
-                <div class="stat-card">
-                    <div class="stat-card__value" style="font-size: 1.6rem;">{{ attendance.total_classes }}</div>
-                    <div class="stat-card__label">Total Conducted</div>
-                </div>
-                <div class="stat-card stat-card--success">
-                    <div class="stat-card__value" style="font-size: 1.6rem;">{{ attendance.attended_classes }}</div>
-                    <div class="stat-card__label">Attended</div>
-                </div>
-                <div class="stat-card {% if attendance.is_low_attendance %}stat-card--danger{% else %}stat-card--success{% endif %}">
-                    <div class="stat-card__value" style="font-size: 1.6rem;">{{ attendance.percentage }}%</div>
-                    <div class="stat-card__label">Current Percentage</div>
-                </div>
-            </div>
-            {% else %}
-            <p style="color: var(--color-gray-500); margin-top: 10px;">No attendance records have been initialized for this student.</p>
-            {% endif %}
-        </div>
-
         <!-- Student Leave Applications History -->
         <div class="card">
             <h3 class="card__title">Student Leave History ({{ applications.count }})</h3>

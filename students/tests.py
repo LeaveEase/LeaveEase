@@ -157,7 +157,8 @@ class StudentDashboardAndLeaveApplicationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'students/dashboard_overview.html')
         self.assertContains(response, '263101')
-        self.assertContains(response, '88.0%')
+        self.assertContains(response, 'Assigned Leave Authorities')
+        self.assertNotContains(response, 'Academic Attendance Status')
 
     def test_apply_leave_page_renders_with_academic_info(self):
         self.client.login(username='student_alice', password='Password@123')

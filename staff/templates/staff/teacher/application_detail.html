@@ -8,15 +8,6 @@
     <a href="{% url 'staff:teacher_pending' %}" class="btn btn--outline btn--sm">&larr; Back to Pending Reviews</a>
 </div>
 
-<!-- Low Attendance Warning if < 75% -->
-{% if attendance and attendance.is_low_attendance %}
-<div class="alert alert--danger" style="margin-bottom: 20px;">
-    <strong>&#9888; Low Attendance Alert:</strong>
-    Student <strong>{{ student.user.get_full_name }}</strong> currently has an attendance of <strong>{{ attendance.percentage }}%</strong>
-    ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended), which is strictly below the minimum institutional threshold of 75%.
-</div>
-{% endif %}
-
 <!-- Application Overview Banner -->
 <div class="card" style="margin-bottom: 24px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
@@ -57,7 +48,16 @@
     <div style="display: flex; flex-direction: column; gap: 24px;">
         <!-- Student Academic Profile Card -->
         <div class="card">
-            <h3 class="card__title">Applicant Academic Information</h3>
+            <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
+                <div class="profile-avatar profile-avatar--md">
+                    {% if student.profile_photo %}
+                        <img src="{% url 'students:student_photo' student.pk %}?v={{ student.profile_photo.name|urlencode }}" alt="{{ student.user.get_full_name }}">
+                    {% else %}
+                        {{ student.user.first_name|slice:":1"|default:"S"|upper }}
+                    {% endif %}
+                </div>
+                <h3 class="card__title" style="margin: 0;">Applicant Academic Information</h3>
+            </div>
             <div class="form-row">
                 <div class="form-group">
                     <label>Student Full Name</label>
@@ -88,30 +88,6 @@
                 <div class="form-group">
                     <label>Assigned Mentor</label>
                     <p>{{ student.mentor.get_full_name|default:"Not Assigned" }}</p>
-                </div>
-            </div>
-
-            <!-- Attendance Standing -->
-            <div style="border-top: 1px solid var(--color-gray-200); padding-top: 12px; margin-top: 10px;">
-                <label style="font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 600;">
-                    Attendance Standing
-                </label>
-                <div style="display: flex; align-items: baseline; gap: 10px; margin-top: 4px;">
-                    {% if attendance %}
-                        <span style="font-size: 1.3rem; font-weight: 800; color: {% if attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                            {{ attendance.percentage }}%
-                        </span>
-                        <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                            ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes attended)
-                        </span>
-                        {% if attendance.is_low_attendance %}
-                            <span style="background: var(--color-danger-light); color: var(--color-danger); padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">
-                                Low Attendance (&lt;75%)
-                            </span>
-                        {% endif %}
-                    {% else %}
-                        <span style="color: var(--color-gray-500);">No attendance record available</span>
-                    {% endif %}
                 </div>
             </div>
         </div>
@@ -369,15 +345,16 @@
 
         <!-- Stage 3: HOD (Final Authority) -->
         <div class="timeline__item">
-            {% if application.status == 'APPROVED' %}
-                <div class="timeline__dot timeline__dot--approved"></div>
-                <div class="timeline__title" style="color: var(--color-success);">
-                    Stage 3: Approved by HOD (Final Approval Granted)
+            {% if hod_approval %}
+                <div class="timeline__dot {% if hod_approval.decision == 'APPROVED' %}timeline__dot--approved{% else %}timeline__dot--rejected{% endif %}"></div>
+                <div class="timeline__title" style="color: {% if hod_approval.decision == 'APPROVED' %}var(--color-success){% else %}var(--color-danger){% endif %};">
+                    Stage 3: {{ hod_approval.get_decision_display }} by HOD ({{ hod_approval.authority.get_full_name }})
                 </div>
-            {% elif application.status == 'REJECTED' and application.rejection_stage == 'HOD' %}
-                <div class="timeline__dot timeline__dot--rejected"></div>
-                <div class="timeline__title" style="color: var(--color-danger);">
-                    Stage 3: Rejected by Head of Department
+                <div class="timeline__meta">
+                    Timestamp: {{ hod_approval.decision_date|date:"d M Y, h:i A" }}
+                </div>
+                <div class="timeline__remarks">
+                    <strong>Remarks:</strong> {{ hod_approval.remark|default:"No remarks entered." }}
                 </div>
             {% elif application.status == 'PENDING_HOD' %}
                 <div class="timeline__dot timeline__dot--pending"></div>
@@ -386,6 +363,11 @@
                 </div>
                 <div class="timeline__meta">
                     Application successfully verified by Mentor &amp; Class Teacher and forwarded to HOD.
+                </div>
+            {% elif application.status == 'REJECTED' %}
+                <div class="timeline__dot"></div>
+                <div class="timeline__title" style="color: var(--color-gray-500);">
+                    Stage 3: Head of Department (Halted at earlier stage)
                 </div>
             {% else %}
                 <div class="timeline__dot"></div>

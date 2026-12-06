@@ -46,7 +46,7 @@ def _get_student_profile_or_redirect(request):
     try:
         return (
             StudentProfile.objects
-            .select_related('user', 'department', 'mentor', 'class_teacher', 'attendance_record')
+            .select_related('user', 'department', 'mentor', 'class_teacher')
             .get(user=request.user)
         )
     except (AttributeError, StudentProfile.DoesNotExist):
@@ -62,7 +62,7 @@ def _get_student_profile_or_redirect(request):
 def student_dashboard_overview(request):
     """
     Section 1: Student Dashboard Overview.
-    Displays metrics, attendance summary, assigned faculty, and recent leaves.
+    Displays leave metrics, assigned faculty, and recent leaves.
     """
     profile = _get_student_profile_or_redirect(request)
     if not profile:
@@ -87,7 +87,6 @@ def student_dashboard_overview(request):
     )
     recent_applications = list(applications.order_by('-created_at')[:5])
 
-    attendance = getattr(profile, 'attendance_record', None)
     completion_summary = calculate_student_profile_completion(profile)
 
     context = {
@@ -98,7 +97,6 @@ def student_dashboard_overview(request):
         'approved_count': counts['approved_count'] or 0,
         'rejected_count': counts['rejected_count'] or 0,
         'recent_applications': recent_applications,
-        'attendance': attendance,
         'completion_summary': completion_summary,
     }
     return render(request, 'students/dashboard_overview.html', context)
@@ -378,7 +376,6 @@ def student_profile_view(request):
         is_edit_mode = True
         messages.error(request, 'Please correct the errors below and try saving again.')
 
-    attendance = getattr(profile, 'attendance_record', None)
     completion_summary = calculate_student_profile_completion(profile)
     mentoring_summary = _build_safe_student_mentoring_context(profile)
     academic_performances = profile.academic_performances.all()
@@ -389,7 +386,6 @@ def student_profile_view(request):
         'profile': profile,
         'form': form,
         'is_edit_mode': is_edit_mode,
-        'attendance': attendance,
         'completion_summary': completion_summary,
         'mentoring_summary': mentoring_summary,
         'academic_performances': academic_performances,
@@ -411,7 +407,6 @@ def student_profile_print_view(request):
 
     context = {
         'profile': profile,
-        'attendance': getattr(profile, 'attendance_record', None),
         'completion_summary': calculate_student_profile_completion(profile),
         'mentoring_summary': _build_safe_student_mentoring_context(profile),
         'academic_performances': profile.academic_performances.all(),
@@ -451,6 +446,7 @@ def student_photo_view(request, pk):
         default_mime='image/jpeg',
         not_found_message='Profile photograph not found.',
         cache_max_age=3600,
+        request=request,
     )
 
 
@@ -486,4 +482,5 @@ def download_document(request, pk):
         not_found_message='The requested file was not found on the server.',
         as_attachment=True,
         filename=document.file_name or os.path.basename(document.file.name or ''),
+        request=request,
     )

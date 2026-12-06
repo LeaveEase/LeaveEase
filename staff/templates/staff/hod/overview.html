@@ -66,14 +66,6 @@
             <a href="{% url 'staff:hod_staff_requests' %}" style="color: #0f2b4c; font-weight: 600;">Review pending requests &rarr;</a>
         </small>
     </div>
-
-    <div class="card stat-card" style="border-left: 4px solid {% if low_attendance_count > 0 %}var(--color-danger){% else %}var(--color-success){% endif %};">
-        <span class="stat-card__label">Low Attendance (&lt;75%)</span>
-        <span class="stat-card__value" style="color: {% if low_attendance_count > 0 %}var(--color-danger){% else %}var(--color-success){% endif %};">
-            {{ low_attendance_count }}
-        </span>
-        <small style="color: var(--color-gray-500); display: block; margin-top: 4px;">Students below threshold</small>
-    </div>
 </div>
 
 <!-- Pending Final Approvals Table -->
@@ -172,7 +164,7 @@
                 &#127891; Student Directory
             </strong>
             <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                Browse enrolled student roster, check attendance rates, and view past leave records.
+                Browse enrolled student roster, mentoring summaries, and historical leave records.
             </span>
         </a>
 
@@ -194,21 +186,12 @@
             </span>
         </a>
 
-        <a href="{% url 'staff:hod_attendance' %}" class="card" style="text-decoration: none; padding: 16px; border: 1px solid var(--color-gray-200); transition: border-color 0.2s;">
-            <strong style="color: var(--color-primary); display: block; font-size: 1rem; margin-bottom: 4px;">
-                &#128202; Attendance Manager
-            </strong>
-            <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                Monitor attendance percentages, filter &lt;75% warnings, and perform manual adjustments.
-            </span>
-        </a>
-
         <a href="{% url 'staff:hod_reports' %}" class="card" style="text-decoration: none; padding: 16px; border: 1px solid var(--color-gray-200); transition: border-color 0.2s;">
             <strong style="color: var(--color-primary); display: block; font-size: 1rem; margin-bottom: 4px;">
-                &#128200; Reports &amp; Analytics
+                &#128200; Leave Reports &amp; Analytics
             </strong>
             <span style="color: var(--color-gray-500); font-size: 0.85rem;">
-                Analyze department leave volumes, section distributions, and rejection stages.
+                Analyze department leave volumes, monthly trends, 3-month reports, and rejection stages.
             </span>
         </a>
     </div>

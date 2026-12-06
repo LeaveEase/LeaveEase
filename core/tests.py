@@ -14,8 +14,8 @@ from django.http import Http404
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
-from core.models import ContactMessage
-from LeaveEase.storage import SupabaseStorage, build_protected_file_response
+from core.models import ContactMessage, StoredMediaFile
+from LeaveEase.storage import DatabaseStorage, SupabaseStorage, build_protected_file_response
 
 User = get_user_model()
 
@@ -315,3 +315,50 @@ class SupabaseStorageTests(TestCase):
                 default_mime='image/jpeg',
                 not_found_message='Missing',
             )
+
+
+class DatabaseStorageTests(TestCase):
+    """Tests for persistent PostgreSQL/DB-backed media storage and ETag 304 responses."""
+
+    def test_database_storage_roundtrip_upsert_and_delete(self):
+        storage = DatabaseStorage()
+        saved_name = storage.save('profile_photos/students/2026/12/test_avatar.jpg', ContentFile(b'avatar-bytes-v1'))
+        self.assertEqual(saved_name, 'profile_photos/students/2026/12/test_avatar.jpg')
+        self.assertTrue(storage.exists(saved_name))
+        self.assertEqual(storage.size(saved_name), len(b'avatar-bytes-v1'))
+        self.assertEqual(storage.open(saved_name, 'rb').read(), b'avatar-bytes-v1')
+
+        # Overwrite / upsert via _save preserves path cleanly
+        storage._save(saved_name, ContentFile(b'avatar-bytes-v2-updated'))
+        self.assertEqual(StoredMediaFile.objects.filter(name=saved_name).count(), 1)
+        self.assertEqual(storage.open(saved_name, 'rb').read(), b'avatar-bytes-v2-updated')
+
+        # ETag & 304 Not Modified support
+        fake_field = SimpleNamespace(
+            name=saved_name,
+            open=lambda mode='rb': storage.open(saved_name, mode),
+        )
+        req_miss = SimpleNamespace(META={})
+        resp_200 = build_protected_file_response(
+            fake_field,
+            default_mime='image/jpeg',
+            not_found_message='Missing',
+            cache_max_age=86400,
+            request=req_miss,
+        )
+        self.assertEqual(resp_200.status_code, 200)
+        etag = resp_200['ETag']
+        self.assertTrue(etag)
+
+        req_hit = SimpleNamespace(META={'HTTP_IF_NONE_MATCH': etag})
+        resp_304 = build_protected_file_response(
+            fake_field,
+            default_mime='image/jpeg',
+            not_found_message='Missing',
+            cache_max_age=86400,
+            request=req_hit,
+        )
+        self.assertEqual(resp_304.status_code, 304)
+
+        storage.delete(saved_name)
+        self.assertFalse(storage.exists(saved_name))

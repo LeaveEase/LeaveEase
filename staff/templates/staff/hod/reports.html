@@ -4,6 +4,17 @@
 {% block page_title %}Department Leave Analytics &amp; Reports{% endblock %}
 
 {% block content %}
+<div class="card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+    <div>
+        <strong style="font-size: 1rem;">Department Leave Reporting Tools</strong>
+        <p style="margin: 2px 0 0 0; font-size: 0.85rem; color: var(--color-gray-500);">Generate filterable monthly and 3-month leave reports with CSV / Excel export.</p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <a href="{% url 'staff:hod_monthly_report' %}" class="btn btn--outline btn--sm">Monthly Leave Report &rarr;</a>
+        <a href="{% url 'staff:hod_three_month_report' %}" class="btn btn--primary btn--sm">Three-Month Leave Report &rarr;</a>
+    </div>
+</div>
+
 <!-- Top Metrics Summary Cards -->
 <div class="stats-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
     <div class="card stat-card" style="border-left: 4px solid var(--color-primary);">

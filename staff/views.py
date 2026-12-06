@@ -13,7 +13,9 @@ Implements the complete Mentor Dashboard:
 7. Individual Student Profile Details
 """
 
+import calendar
 import os
+from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -34,16 +36,22 @@ from accounts.services.lifecycle_service import (
     restore_user_account,
 )
 from django.utils import timezone
-from attendance.models import AttendanceRecord
 from calendar_management.models import AcademicCalendar
 from leave_management.models import LeaveApplication, LeaveDocument, Approval
+from leave_management.services import (
+    build_period_leave_report,
+    export_leave_report_response,
+    get_filtered_leave_records,
+    get_month_bounds,
+    get_three_month_sequence,
+    parse_month_year,
+)
 from staff.forms import (
     AcademicCalendarForm,
     AcademicPerformanceForm,
     AccountLifecycleConfirmForm,
     AdminStaffEditForm,
     AdminStudentEditForm,
-    AttendanceRecordForm,
     ClassTeacherReviewForm,
     HODReviewForm,
     MentoringMeetingLogForm,
@@ -71,6 +79,242 @@ def _get_mentor_profile(user):
     return StaffProfile.objects.select_related('department').filter(user=user).first()
 
 
+LEAVE_NAV_CONFIG = {
+    'MENTOR': {
+        'base_template': 'staff/mentor/base_mentor.html',
+        'role_scope_label': 'Mentor Leave Management (Assigned Mentees)',
+        'detail_url_name': 'staff:mentor_application_detail',
+        'nav_urls': {
+            'pending': 'staff:mentor_pending',
+            'approved': 'staff:mentor_approved',
+            'rejected': 'staff:mentor_rejected',
+            'monthly': 'staff:mentor_monthly_report',
+            'three_month': 'staff:mentor_three_month_report',
+        },
+        'approved_template': 'staff/mentor/approved_requests.html',
+        'rejected_template': 'staff/mentor/rejected_requests.html',
+    },
+    'CLASS_TEACHER': {
+        'base_template': 'staff/teacher/base_teacher.html',
+        'role_scope_label': 'Class Teacher Leave Management (Assigned Class)',
+        'detail_url_name': 'staff:teacher_application_detail',
+        'nav_urls': {
+            'pending': 'staff:teacher_pending',
+            'approved': 'staff:teacher_approved',
+            'rejected': 'staff:teacher_rejected',
+            'monthly': 'staff:teacher_monthly_report',
+            'three_month': 'staff:teacher_three_month_report',
+        },
+        'approved_template': 'staff/teacher/approved_requests.html',
+        'rejected_template': 'staff/teacher/rejected_requests.html',
+    },
+    'HOD': {
+        'base_template': 'staff/hod/base_hod.html',
+        'role_scope_label': 'HOD Department Leave Management',
+        'detail_url_name': 'staff:hod_application_detail',
+        'nav_urls': {
+            'pending': 'staff:hod_pending',
+            'approved': 'staff:hod_approved',
+            'rejected': 'staff:hod_rejected',
+            'monthly': 'staff:hod_monthly_report',
+            'three_month': 'staff:hod_three_month_report',
+        },
+        'approved_template': 'staff/hod/approved_requests.html',
+        'rejected_template': 'staff/hod/rejected_requests.html',
+    },
+}
+
+
+def _build_filter_querystring(request, allowed_keys):
+    params = []
+    for key in allowed_keys:
+        val = (request.GET.get(key) or '').strip()
+        if val:
+            params.append((key, val))
+    return urlencode(params)
+
+
+def _render_approved_records(request, scope):
+    cfg = LEAVE_NAV_CONFIG[scope]
+    search_query = request.GET.get('q', '').strip()
+    section_filter = request.GET.get('section', '').strip()
+    result = get_filtered_leave_records(
+        request.user,
+        scope,
+        'APPROVED',
+        student_query=search_query,
+        section_filter=section_filter,
+        page_number=request.GET.get('page', 1),
+        per_page=20,
+    )
+    context = {
+        **result,
+        'applications': [row.application for row in result['records']],
+        'search_query': search_query,
+        'section_filter': section_filter,
+        'filter_querystring': _build_filter_querystring(request, ['q', 'section']),
+        'page_heading': 'Approved Leave Records (Finalized)',
+        'active_section': 'approved',
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
+        'detail_url_name': cfg['detail_url_name'],
+    }
+    return render(request, cfg['approved_template'], context)
+
+
+def _render_rejected_records(request, scope):
+    cfg = LEAVE_NAV_CONFIG[scope]
+    search_query = request.GET.get('q', '').strip()
+    stage_filter = request.GET.get('stage', '').strip()
+    result = get_filtered_leave_records(
+        request.user,
+        scope,
+        'REJECTED',
+        student_query=search_query,
+        stage_filter=stage_filter,
+        page_number=request.GET.get('page', 1),
+        per_page=20,
+    )
+    context = {
+        **result,
+        'applications': [row.application for row in result['records']],
+        'search_query': search_query,
+        'stage_filter': stage_filter,
+        'filter_querystring': _build_filter_querystring(request, ['q', 'stage']),
+        'page_heading': 'Rejected Leave Records',
+        'active_section': 'rejected',
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
+        'detail_url_name': cfg['detail_url_name'],
+    }
+    return render(request, cfg['rejected_template'], context)
+
+
+def _render_monthly_report(request, scope):
+    cfg = LEAVE_NAV_CONFIG[scope]
+    selected_month, selected_year = parse_month_year(request.GET.get('month'), request.GET.get('year'))
+    start_d, end_d = get_month_bounds(selected_year, selected_month)
+    months_meta = [{
+        'year': selected_year,
+        'month': selected_month,
+        'label': start_d.strftime('%B %Y'),
+        'short_label': start_d.strftime('%b %Y'),
+        'start_date': start_d,
+        'end_date': end_d,
+    }]
+
+    status_filter = request.GET.get('status', '').strip()
+    student_query = request.GET.get('q', '').strip()
+    department_id = request.GET.get('department', '').strip()
+    export_fmt = request.GET.get('export', '').strip().lower()
+
+    report = build_period_leave_report(
+        request.user,
+        scope,
+        months_meta=months_meta,
+        student_query=student_query,
+        status_filter=status_filter,
+        department_id=department_id,
+        page_number=request.GET.get('page', 1),
+        per_page=20,
+        paginate=not bool(export_fmt),
+    )
+    month_label = start_d.strftime('%B %Y')
+
+    if export_fmt in ('csv', 'excel', 'xls', 'xlsx'):
+        filename_stem = f"leave_monthly_report_{scope.lower()}_{selected_year}_{selected_month:02d}"
+        return export_leave_report_response(
+            report,
+            report_title=f"Monthly Leave Report - {month_label}",
+            filename_stem=filename_stem,
+            export_format=export_fmt,
+        )
+
+    context = {
+        'base_template': cfg['base_template'],
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
+        'detail_url_name': cfg['detail_url_name'],
+        'report': report,
+        'selected_month': selected_month,
+        'selected_year': selected_year,
+        'selected_month_label': month_label,
+        'status_filter': status_filter,
+        'student_query': student_query,
+        'department_id': department_id,
+        'filter_querystring': _build_filter_querystring(request, ['month', 'year', 'status', 'q', 'department']),
+        'page_heading': f'Monthly Leave Report ({month_label})',
+        'active_section': 'monthly_report',
+    }
+    return render(request, 'staff/leave_records/monthly_report.html', context)
+
+
+def _render_three_month_report(request, scope):
+    cfg = LEAVE_NAV_CONFIG[scope]
+    today = timezone.localdate()
+    # Default starting month is 2 months prior so the 3-month window ends in current month
+    default_m0 = (today.month - 1) - 2
+    default_year = today.year + (default_m0 // 12)
+    default_month = (default_m0 % 12) + 1
+    default_start = get_month_bounds(default_year, default_month)[0]
+
+    selected_month, selected_year = parse_month_year(
+        request.GET.get('month'),
+        request.GET.get('year'),
+        default_date=default_start,
+    )
+    months_meta = get_three_month_sequence(selected_year, selected_month)
+    range_label = f"{months_meta[0]['label']} to {months_meta[-1]['label']}"
+
+    status_filter = request.GET.get('status', '').strip()
+    student_query = request.GET.get('q', '').strip()
+    department_id = request.GET.get('department', '').strip()
+    export_fmt = request.GET.get('export', '').strip().lower()
+
+    report = build_period_leave_report(
+        request.user,
+        scope,
+        months_meta=months_meta,
+        student_query=student_query,
+        status_filter=status_filter,
+        department_id=department_id,
+        page_number=request.GET.get('page', 1),
+        per_page=20,
+        paginate=not bool(export_fmt),
+    )
+
+    if export_fmt in ('csv', 'excel', 'xls', 'xlsx'):
+        end_m = months_meta[-1]
+        filename_stem = (
+            f"leave_3month_report_{scope.lower()}_"
+            f"{selected_year}_{selected_month:02d}_to_{end_m['year']}_{end_m['month']:02d}"
+        )
+        return export_leave_report_response(
+            report,
+            report_title=f"Three-Month Leave Report - {range_label}",
+            filename_stem=filename_stem,
+            export_format=export_fmt,
+        )
+
+    context = {
+        'base_template': cfg['base_template'],
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
+        'detail_url_name': cfg['detail_url_name'],
+        'report': report,
+        'selected_month': selected_month,
+        'selected_year': selected_year,
+        'range_label': range_label,
+        'status_filter': status_filter,
+        'student_query': student_query,
+        'department_id': department_id,
+        'filter_querystring': _build_filter_querystring(request, ['month', 'year', 'status', 'q', 'department']),
+        'page_heading': 'Three-Month Leave Report',
+        'active_section': 'three_month_report',
+    }
+    return render(request, 'staff/leave_records/three_month_report.html', context)
+
+
 # ---------------------------------------------------------------------------
 # 1. Mentor Overview
 # ---------------------------------------------------------------------------
@@ -87,16 +331,8 @@ def mentor_overview(request):
 
     app_stats = applications.aggregate(
         pending_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_MENTOR), distinct=True),
-        approved_count=Count(
-            'id',
-            filter=Q(approvals__level=Approval.Level.MENTOR, approvals__decision=Approval.Decision.APPROVED),
-            distinct=True,
-        ),
-        rejected_count=Count(
-            'id',
-            filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='MENTOR'),
-            distinct=True,
-        ),
+        approved_count=Count('id', filter=Q(status=LeaveApplication.Status.APPROVED), distinct=True),
+        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED), distinct=True),
     )
     pending_count = app_stats['pending_count'] or 0
     approved_count = app_stats['approved_count'] or 0
@@ -140,63 +376,56 @@ def mentor_pending_requests(request):
         status=LeaveApplication.Status.PENDING_MENTOR,
     ).select_related('student__user', 'student__department').prefetch_related('documents').order_by('-created_at')
 
+    cfg = LEAVE_NAV_CONFIG['MENTOR']
     context = {
         'applications': applications,
         'total_count': applications.count(),
-        'page_heading': 'Pending Review Requests (Stage 1: Mentor)',
+        'page_heading': 'Pending Leave Applications (Stage 1: Mentor)',
         'active_section': 'pending',
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
     }
     return render(request, 'staff/mentor/pending_requests.html', context)
 
 
 # ---------------------------------------------------------------------------
-# 3. Approved Requests
+# 3. Approved Leave Records (Mentor)
 # ---------------------------------------------------------------------------
 
 @login_required
 @role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
 def mentor_approved_requests(request):
     """
-    Section 3: Applications of assigned students that this mentor approved.
+    Section 3: Final APPROVED leave applications belonging to assigned mentored students.
     """
-    applications = LeaveApplication.objects.filter(
-        student__mentor=request.user,
-        approvals__level=Approval.Level.MENTOR,
-        approvals__decision=Approval.Decision.APPROVED,
-    ).select_related('student__user', 'student__department').prefetch_related('approvals').distinct().order_by('-updated_at')
-
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'page_heading': 'Approved Requests (Mentor Verified)',
-        'active_section': 'approved',
-    }
-    return render(request, 'staff/mentor/approved_requests.html', context)
+    return _render_approved_records(request, 'MENTOR')
 
 
 # ---------------------------------------------------------------------------
-# 4. Rejected Requests
+# 4. Rejected Leave Records (Mentor)
 # ---------------------------------------------------------------------------
 
 @login_required
 @role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
 def mentor_rejected_requests(request):
     """
-    Section 4: Applications rejected at the Mentor stage.
+    Section 4: Final REJECTED leave applications belonging to assigned mentored students.
     """
-    applications = LeaveApplication.objects.filter(
-        student__mentor=request.user,
-        status=LeaveApplication.Status.REJECTED,
-        rejection_stage='MENTOR',
-    ).select_related('student__user', 'student__department').prefetch_related('approvals').distinct().order_by('-updated_at')
+    return _render_rejected_records(request, 'MENTOR')
 
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'page_heading': 'Rejected Requests (Stage 1)',
-        'active_section': 'rejected',
-    }
-    return render(request, 'staff/mentor/rejected_requests.html', context)
+
+@login_required
+@role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
+def mentor_monthly_report(request):
+    """Mentor Monthly Leave Report scoped strictly to assigned mentored students."""
+    return _render_monthly_report(request, 'MENTOR')
+
+
+@login_required
+@role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
+def mentor_three_month_report(request):
+    """Mentor Three-Month Leave Report scoped strictly to assigned mentored students."""
+    return _render_three_month_report(request, 'MENTOR')
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +440,7 @@ def mentor_student_profiles(request):
     """
     students = list(
         StudentProfile.objects.filter(mentor=request.user)
-        .select_related('user', 'department', 'class_teacher', 'attendance_record')
+        .select_related('user', 'department', 'class_teacher')
         .annotate(leave_count=Count('leave_applications'))
         .order_by('roll_number')
     )
@@ -305,11 +534,11 @@ def _handle_mentoring_post(request, student_profile, is_hod_or_admin=False):
 @role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
 def mentor_student_detail(request, pk):
     """
-    Detailed academic, full My Profile, mentoring record, performance, meeting logs,
-    and attendance profile of an assigned student. Strict object-level access control.
+    Detailed academic, full My Profile, mentoring record, performance, and meeting logs
+    of an assigned student. Strict object-level access control.
     """
     student_profile = get_object_or_404(
-        StudentProfile.objects.select_related('user', 'department', 'mentor', 'class_teacher', 'attendance_record'),
+        StudentProfile.objects.select_related('user', 'department', 'mentor', 'class_teacher'),
         pk=pk,
     )
 
@@ -332,7 +561,6 @@ def mentor_student_detail(request, pk):
     context = {
         'student_profile': student_profile,
         'applications': applications,
-        'attendance': getattr(student_profile, 'attendance_record', None),
         'completion_summary': completion_summary,
         'mentoring_record': getattr(student_profile, 'mentoring_record', None),
         'academic_performances': academic_performances,
@@ -370,7 +598,6 @@ def mentor_application_detail(request, pk):
             'student__user',
             'student__department',
             'student__class_teacher',
-            'student__attendance_record',
         ).prefetch_related('documents', 'approvals__authority'),
         pk=pk
     )
@@ -382,6 +609,8 @@ def mentor_application_detail(request, pk):
     approvals = application.approvals.order_by('decision_date')
     documents = application.documents.all()
     mentor_approval = approvals.filter(level=Approval.Level.MENTOR).first()
+    teacher_approval = approvals.filter(level=Approval.Level.CLASS_TEACHER).first()
+    hod_approval = approvals.filter(level=Approval.Level.HOD).first()
 
     form = MentorReviewForm(request.POST or None)
 
@@ -434,10 +663,11 @@ def mentor_application_detail(request, pk):
     context = {
         'application': application,
         'student': application.student,
-        'attendance': getattr(application.student, 'attendance_record', None),
         'approvals': approvals,
         'documents': documents,
         'mentor_approval': mentor_approval,
+        'teacher_approval': teacher_approval,
+        'hod_approval': hod_approval,
         'form': form,
         'is_pending_mentor': application.status == LeaveApplication.Status.PENDING_MENTOR and not mentor_approval,
         'active_section': 'pending',
@@ -498,16 +728,8 @@ def teacher_overview(request):
 
     app_stats = applications.aggregate(
         pending_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_TEACHER), distinct=True),
-        approved_count=Count(
-            'id',
-            filter=Q(approvals__level=Approval.Level.CLASS_TEACHER, approvals__decision=Approval.Decision.APPROVED),
-            distinct=True,
-        ),
-        rejected_count=Count(
-            'id',
-            filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='CLASS_TEACHER'),
-            distinct=True,
-        ),
+        approved_count=Count('id', filter=Q(status=LeaveApplication.Status.APPROVED), distinct=True),
+        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED), distinct=True),
     )
     pending_count = app_stats['pending_count'] or 0
     approved_count = app_stats['approved_count'] or 0
@@ -560,11 +782,14 @@ def teacher_pending_requests(request):
         'student__user', 'student__department', 'student__mentor'
     ).prefetch_related('documents', 'approvals__authority').order_by('-created_at')
 
+    cfg = LEAVE_NAV_CONFIG['CLASS_TEACHER']
     context = {
         'applications': applications,
         'total_count': applications.count(),
-        'page_heading': 'Pending Review Requests (Mentor Approved)',
+        'page_heading': 'Pending Leave Applications (Mentor Approved)',
         'active_section': 'pending',
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
     }
     return render(request, 'staff/teacher/pending_requests.html', context)
 
@@ -573,47 +798,32 @@ def teacher_pending_requests(request):
 @role_required(User.Role.CLASS_TEACHER)
 def teacher_approved_requests(request):
     """
-    Class Teacher Section 3: Applications approved by this Class Teacher (advanced to HOD or beyond).
+    Class Teacher Section 3: Final APPROVED leave records belonging to assigned students.
     """
-    applications = LeaveApplication.objects.filter(
-        student__class_teacher=request.user,
-        approvals__level=Approval.Level.CLASS_TEACHER,
-        approvals__authority=request.user,
-        approvals__decision=Approval.Decision.APPROVED,
-    ).select_related(
-        'student__user', 'student__department', 'student__mentor'
-    ).prefetch_related('documents', 'approvals__authority').distinct().order_by('-updated_at')
-
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'page_heading': 'Approved Leave Requests',
-        'active_section': 'approved',
-    }
-    return render(request, 'staff/teacher/approved_requests.html', context)
+    return _render_approved_records(request, 'CLASS_TEACHER')
 
 
 @login_required
 @role_required(User.Role.CLASS_TEACHER)
 def teacher_rejected_requests(request):
     """
-    Class Teacher Section 4: Applications rejected at the Class Teacher stage.
+    Class Teacher Section 4: Final REJECTED leave records belonging to assigned students.
     """
-    applications = LeaveApplication.objects.filter(
-        student__class_teacher=request.user,
-        status=LeaveApplication.Status.REJECTED,
-        rejection_stage='CLASS_TEACHER',
-    ).select_related(
-        'student__user', 'student__department', 'student__mentor'
-    ).prefetch_related('documents', 'approvals__authority').distinct().order_by('-updated_at')
+    return _render_rejected_records(request, 'CLASS_TEACHER')
 
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'page_heading': 'Rejected Leave Requests',
-        'active_section': 'rejected',
-    }
-    return render(request, 'staff/teacher/rejected_requests.html', context)
+
+@login_required
+@role_required(User.Role.CLASS_TEACHER)
+def teacher_monthly_report(request):
+    """Class Teacher Monthly Leave Report scoped strictly to assigned students."""
+    return _render_monthly_report(request, 'CLASS_TEACHER')
+
+
+@login_required
+@role_required(User.Role.CLASS_TEACHER)
+def teacher_three_month_report(request):
+    """Class Teacher Three-Month Leave Report scoped strictly to assigned students."""
+    return _render_three_month_report(request, 'CLASS_TEACHER')
 
 
 @login_required
@@ -624,7 +834,7 @@ def teacher_student_profiles(request):
     """
     students = list(
         StudentProfile.objects.filter(class_teacher=request.user)
-        .select_related('user', 'department', 'mentor', 'attendance_record')
+        .select_related('user', 'department', 'mentor')
         .annotate(leave_count=Count('leave_applications'))
         .order_by('roll_number')
     )
@@ -642,11 +852,11 @@ def teacher_student_profiles(request):
 @role_required(User.Role.CLASS_TEACHER)
 def teacher_student_detail(request, pk):
     """
-    Detailed academic and attendance profile of an assigned student.
+    Detailed academic profile of an assigned student.
     Strict object-level access control enforced: must be assigned to this Class Teacher.
     """
     student_profile = get_object_or_404(
-        StudentProfile.objects.select_related('user', 'department', 'mentor', 'attendance_record'),
+        StudentProfile.objects.select_related('user', 'department', 'mentor'),
         pk=pk
     )
 
@@ -658,7 +868,6 @@ def teacher_student_detail(request, pk):
     context = {
         'student_profile': student_profile,
         'applications': applications,
-        'attendance': getattr(student_profile, 'attendance_record', None),
         'active_section': 'students',
     }
     return render(request, 'staff/teacher/student_detail.html', context)
@@ -689,7 +898,6 @@ def teacher_application_detail(request, pk):
             'student__department',
             'student__mentor',
             'student__class_teacher',
-            'student__attendance_record',
         ).prefetch_related('documents', 'approvals__authority'),
         pk=pk
     )
@@ -706,6 +914,7 @@ def teacher_application_detail(request, pk):
     documents = application.documents.all()
     mentor_approval = approvals.filter(level=Approval.Level.MENTOR).first()
     teacher_approval = approvals.filter(level=Approval.Level.CLASS_TEACHER).first()
+    hod_approval = approvals.filter(level=Approval.Level.HOD).first()
 
     form = ClassTeacherReviewForm(request.POST or None)
 
@@ -756,11 +965,11 @@ def teacher_application_detail(request, pk):
     context = {
         'application': application,
         'student': application.student,
-        'attendance': getattr(application.student, 'attendance_record', None),
         'approvals': approvals,
         'documents': documents,
         'mentor_approval': mentor_approval,
         'teacher_approval': teacher_approval,
+        'hod_approval': hod_approval,
         'form': form,
         'is_pending_teacher': application.status == LeaveApplication.Status.PENDING_TEACHER and not teacher_approval,
         'active_section': 'pending',
@@ -780,11 +989,10 @@ def hod_overview(request):
     Displays metrics across the department:
     - Pending final approvals (status=PENDING_HOD)
     - Total approved leaves
-    - Total rejected leaves (rejection_stage='HOD')
+    - Total rejected leaves
     - Total students enrolled
     - Total faculty staff
     - Upcoming calendar events
-    - Low attendance alerts (< 75%)
     - Quick action table for recent PENDING_HOD requests
     """
     staff_profile = _get_mentor_profile(request.user)
@@ -792,41 +1000,27 @@ def hod_overview(request):
 
     # Base querysets (scoped to department if present, or all)
     app_qs = LeaveApplication.objects.all()
-    if dept:
+    if dept and not request.user.is_superuser:
         app_qs = app_qs.filter(student__department=dept)
 
     app_stats = app_qs.aggregate(
         pending_final_count=Count('id', filter=Q(status=LeaveApplication.Status.PENDING_HOD)),
         approved_count=Count('id', filter=Q(status=LeaveApplication.Status.APPROVED)),
-        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED, rejection_stage='HOD')),
+        rejected_count=Count('id', filter=Q(status=LeaveApplication.Status.REJECTED)),
     )
     pending_final_count = app_stats['pending_final_count'] or 0
     approved_count = app_stats['approved_count'] or 0
     rejected_count = app_stats['rejected_count'] or 0
 
     student_qs = StudentProfile.objects.all()
-    if dept:
+    if dept and not request.user.is_superuser:
         student_qs = student_qs.filter(department=dept)
     total_students = student_qs.count()
 
     staff_qs = User.objects.filter(role__in=[User.Role.MENTOR, User.Role.CLASS_TEACHER])
-    if dept:
+    if dept and not request.user.is_superuser:
         staff_qs = staff_qs.filter(staff_profile__department=dept)
     total_staff = staff_qs.count()
-
-    # Low attendance count (< 75%) fetched via lightweight tuples instead of full ORM objects
-    att_qs = AttendanceRecord.objects.all()
-    if dept:
-        att_qs = att_qs.filter(student__department=dept)
-    low_attendance_count = 0
-    for present_days, teaching_days, attended_classes, total_classes in att_qs.values_list(
-        'present_days', 'teaching_days', 'attended_classes', 'total_classes'
-    ):
-        teaching = teaching_days or total_classes
-        if teaching and teaching > 0:
-            present = present_days if present_days is not None else attended_classes
-            if round((present / teaching) * 100.0, 1) < 75.0:
-                low_attendance_count += 1
 
     # Academic calendar count
     calendar_qs = AcademicCalendar.objects.all()
@@ -857,7 +1051,6 @@ def hod_overview(request):
         'rejected_count': rejected_count,
         'total_students': total_students,
         'total_staff': total_staff,
-        'low_attendance_count': low_attendance_count,
         'calendar_events_count': calendar_events_count,
         'pending_staff_requests_count': pending_staff_requests_count,
         'recent_pending': recent_pending,
@@ -895,9 +1088,10 @@ def hod_pending_requests(request):
         applications = applications.filter(student__section__iexact=section_filter)
 
     applications = applications.select_related(
-        'student__user', 'student__department', 'student__mentor', 'student__class_teacher', 'student__attendance_record'
+        'student__user', 'student__department', 'student__mentor', 'student__class_teacher'
     ).prefetch_related('documents', 'approvals__authority').order_by('-created_at')
 
+    cfg = LEAVE_NAV_CONFIG['HOD']
     context = {
         'applications': applications,
         'total_count': applications.count(),
@@ -905,6 +1099,8 @@ def hod_pending_requests(request):
         'section_filter': section_filter,
         'page_heading': 'Pending Final Approvals (Stage 3)',
         'active_section': 'pending',
+        'nav_urls': cfg['nav_urls'],
+        'role_scope_label': cfg['role_scope_label'],
     }
     return render(request, 'staff/hod/pending_requests.html', context)
 
@@ -913,82 +1109,32 @@ def hod_pending_requests(request):
 @role_required(User.Role.HOD)
 def hod_approved_requests(request):
     """
-    HOD Section 3: Approved Applications.
-    Displays applications where final approval was granted (status=APPROVED).
+    HOD Section 3: Final APPROVED departmental leave records.
     """
-    staff_profile = _get_mentor_profile(request.user)
-    dept = staff_profile.department if staff_profile and staff_profile.department else None
-
-    applications = LeaveApplication.objects.filter(
-        status=LeaveApplication.Status.APPROVED
-    )
-    if dept:
-        applications = applications.filter(student__department=dept)
-
-    search_query = request.GET.get('q', '').strip()
-    if search_query:
-        applications = applications.filter(
-            Q(student__roll_number__icontains=search_query) |
-            Q(student__user__first_name__icontains=search_query) |
-            Q(student__user__last_name__icontains=search_query)
-        )
-
-    applications = applications.select_related(
-        'student__user', 'student__department', 'student__mentor', 'student__class_teacher'
-    ).prefetch_related('documents', 'approvals__authority').order_by('-updated_at')
-
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'search_query': search_query,
-        'page_heading': 'Approved Leave Applications',
-        'active_section': 'approved',
-    }
-    return render(request, 'staff/hod/approved_requests.html', context)
+    return _render_approved_records(request, 'HOD')
 
 
 @login_required
 @role_required(User.Role.HOD)
 def hod_rejected_requests(request):
     """
-    HOD Section 4: Rejected Applications.
-    Displays rejected applications with option to filter by rejection stage (HOD, Mentor, Class Teacher).
-    Default shows HOD rejections or all rejections.
+    HOD Section 4: Final REJECTED departmental leave records (all rejection stages).
     """
-    staff_profile = _get_mentor_profile(request.user)
-    dept = staff_profile.department if staff_profile and staff_profile.department else None
+    return _render_rejected_records(request, 'HOD')
 
-    applications = LeaveApplication.objects.filter(
-        status=LeaveApplication.Status.REJECTED
-    )
-    if dept:
-        applications = applications.filter(student__department=dept)
 
-    stage_filter = request.GET.get('stage', '').strip()
-    if stage_filter in ['HOD', 'MENTOR', 'CLASS_TEACHER']:
-        applications = applications.filter(rejection_stage=stage_filter)
+@login_required
+@role_required(User.Role.HOD)
+def hod_monthly_report(request):
+    """HOD Monthly Leave Report scoped to authorized departmental leave records."""
+    return _render_monthly_report(request, 'HOD')
 
-    search_query = request.GET.get('q', '').strip()
-    if search_query:
-        applications = applications.filter(
-            Q(student__roll_number__icontains=search_query) |
-            Q(student__user__first_name__icontains=search_query) |
-            Q(student__user__last_name__icontains=search_query)
-        )
 
-    applications = applications.select_related(
-        'student__user', 'student__department', 'student__mentor', 'student__class_teacher'
-    ).prefetch_related('documents', 'approvals__authority').order_by('-updated_at')
-
-    context = {
-        'applications': applications,
-        'total_count': applications.count(),
-        'search_query': search_query,
-        'stage_filter': stage_filter,
-        'page_heading': 'Rejected Leave Applications',
-        'active_section': 'rejected',
-    }
-    return render(request, 'staff/hod/rejected_requests.html', context)
+@login_required
+@role_required(User.Role.HOD)
+def hod_three_month_report(request):
+    """HOD Three-Month Leave Report scoped to authorized departmental leave records."""
+    return _render_three_month_report(request, 'HOD')
 
 
 @login_required
@@ -1015,10 +1161,13 @@ def hod_application_detail(request, pk):
             'student__department',
             'student__mentor',
             'student__class_teacher',
-            'student__attendance_record',
         ).prefetch_related('documents', 'approvals__authority'),
         pk=pk
     )
+    if not request.user.is_superuser:
+        hod_profile = _get_mentor_profile(request.user)
+        if hod_profile and hod_profile.department and application.student.department_id != hod_profile.department_id:
+            raise PermissionDenied('You may only inspect leave applications from your assigned department.')
 
     approvals = application.approvals.order_by('decision_date')
     documents = application.documents.all()
@@ -1078,7 +1227,6 @@ def hod_application_detail(request, pk):
     context = {
         'application': application,
         'student': application.student,
-        'attendance': getattr(application.student, 'attendance_record', None),
         'approvals': approvals,
         'documents': documents,
         'mentor_approval': mentor_approval,
@@ -1105,7 +1253,7 @@ def hod_student_management(request):
     dept = staff_profile.department if staff_profile and staff_profile.department else None
 
     students = StudentProfile.objects.select_related(
-        'user', 'department', 'mentor', 'class_teacher', 'attendance_record'
+        'user', 'department', 'mentor', 'class_teacher'
     )
 
     if dept and not request.user.is_superuser:
@@ -1186,7 +1334,7 @@ def hod_student_detail(request, pk):
     mentoring observations/performance/logs (editable), attendance standing, and lifecycle actions.
     """
     student_profile = get_object_or_404(
-        StudentProfile.objects.select_related('user', 'department', 'mentor', 'class_teacher', 'attendance_record'),
+        StudentProfile.objects.select_related('user', 'department', 'mentor', 'class_teacher'),
         pk=pk,
     )
     if not request.user.is_superuser:
@@ -1212,7 +1360,6 @@ def hod_student_detail(request, pk):
     context = {
         'student_profile': student_profile,
         'applications': applications,
-        'attendance': getattr(student_profile, 'attendance_record', None),
         'completion_summary': completion_summary,
         'mentoring_record': getattr(student_profile, 'mentoring_record', None),
         'academic_performances': academic_performances,
@@ -1515,6 +1662,7 @@ def staff_photo_view(request, pk):
         default_mime='image/jpeg',
         not_found_message='Staff photograph not found.',
         cache_max_age=3600,
+        request=request,
     )
 
 
@@ -1876,95 +2024,14 @@ def hod_calendar_delete(request, pk):
 
 @login_required
 @role_required(User.Role.HOD)
-def hod_attendance(request):
-    """
-    HOD Section 8: Attendance Management.
-    Department-wide attendance tracking with filter for low attendance (< 75%)
-    and quick links to adjust student attendance figures.
-    """
-    staff_profile = _get_mentor_profile(request.user)
-    dept = staff_profile.department if staff_profile and staff_profile.department else None
-
-    records = AttendanceRecord.objects.select_related('student__user', 'student__department')
-    if dept:
-        records = records.filter(student__department=dept)
-
-    search_query = request.GET.get('q', '').strip()
-    if search_query:
-        records = records.filter(
-            Q(student__roll_number__icontains=search_query) |
-            Q(student__user__first_name__icontains=search_query) |
-            Q(student__user__last_name__icontains=search_query)
-        )
-
-    low_only = request.GET.get('low_only') == '1'
-
-    all_records = list(records.order_by('student__roll_number'))
-    total_students = len(all_records)
-    low_attendance_students = [r for r in all_records if r.is_low_attendance]
-    low_count = len(low_attendance_students)
-
-    avg_percentage = round(
-        sum(r.percentage for r in all_records) / total_students, 1
-    ) if total_students > 0 else 0.0
-
-    display_records = low_attendance_students if low_only else all_records
-
-    context = {
-        'records': display_records,
-        'total_count': len(display_records),
-        'total_students': total_students,
-        'low_count': low_count,
-        'avg_percentage': avg_percentage,
-        'low_only': low_only,
-        'search_query': search_query,
-        'page_heading': 'Attendance Management',
-        'active_section': 'attendance',
-    }
-    return render(request, 'staff/hod/attendance.html', context)
-
-
-@login_required
-@role_required(User.Role.HOD)
-def hod_attendance_edit(request, pk):
-    """
-    Adjust / correct attendance metrics for an individual student.
-    """
-    record = get_object_or_404(
-        AttendanceRecord.objects.select_related('student__user', 'student__department'),
-        pk=pk
-    )
-
-    form = AttendanceRecordForm(request.POST or None, instance=record)
-    if request.method == 'POST' and form.is_valid():
-        form.save()
-        messages.success(
-            request,
-            f'Attendance record for {record.student.roll_number} updated successfully ({record.percentage}%).'
-        )
-        return redirect('staff:hod_attendance')
-
-    context = {
-        'record': record,
-        'form': form,
-        'student': record.student,
-        'page_heading': f'Update Attendance: {record.student.roll_number}',
-        'active_section': 'attendance',
-    }
-    return render(request, 'staff/hod/attendance_edit.html', context)
-
-
-@login_required
-@role_required(User.Role.HOD)
 def hod_reports(request):
     """
-    HOD Section 9: Department Reports & Analytics.
+    HOD Section 9: Department Leave Reports & Analytics.
     Statistical breakdown of leave applications:
     - Status distribution (Pending Mentor, Pending CT, Pending HOD, Approved, Rejected)
     - Leave type breakdown (Full Day vs Half Day)
-    - Section-wise comparison (Section A vs Section B)
+    - Section-wise comparison
     - Rejection stage breakdown (Mentor vs Class Teacher vs HOD)
-    - Low attendance correlation
     """
     staff_profile = _get_mentor_profile(request.user)
     dept = staff_profile.department if staff_profile and staff_profile.department else None

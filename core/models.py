@@ -62,3 +62,36 @@ class ContactMessage(models.Model):
     def __str__(self):
         return f"{self.full_name} ({self.get_subject_display()}) – {self.created_at.strftime('%d %b %Y')}"
 
+
+class StoredMediaFile(models.Model):
+    """
+    Persistent PostgreSQL-backed binary storage for uploaded profile photographs
+    and leave proof documents. Prevents ephemeral /tmp data loss on Vercel
+    serverless restarts and keeps media unified across local and production.
+    """
+
+    name = models.CharField(
+        max_length=500,
+        unique=True,
+        db_index=True,
+        help_text='Normalized relative storage path (e.g., profile_photos/students/...).',
+    )
+    content_type = models.CharField(
+        max_length=150,
+        default='application/octet-stream',
+    )
+    size = models.PositiveIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True)
+    data = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+        verbose_name = 'Stored Media File'
+        verbose_name_plural = 'Stored Media Files'
+
+    def __str__(self):
+        return f"{self.name} ({self.size} bytes)"
+
+

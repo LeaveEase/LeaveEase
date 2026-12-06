@@ -303,16 +303,22 @@ _SUPABASE_STORAGE_ENABLED = bool(
     )
 )
 
-if os.environ.get('VERCEL') == '1' and not _SUPABASE_STORAGE_ENABLED:
-    sys.stderr.write(
-        "WARNING: Supabase Storage is DISABLED on Vercel because SUPABASE_SERVICE_ROLE_KEY "
-        "is missing in Vercel Environment Variables; uploads will use ephemeral /tmp/media.\n"
+_DATABASE_STORAGE_ENABLED = (
+    os.environ.get('USE_DATABASE_STORAGE', 'True').lower() in ('true', '1', 'yes')
+    and (
+        DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'
+        or os.environ.get('VERCEL') == '1'
     )
+)
 
 _DEFAULT_STORAGE_BACKEND = (
     "LeaveEase.storage.SupabaseStorage"
-    if _SUPABASE_STORAGE_ENABLED
-    else "django.core.files.storage.FileSystemStorage"
+    if (os.environ.get('USE_SUPABASE_STORAGE', '').lower() in ('true', '1', 'yes') and _SUPABASE_STORAGE_ENABLED)
+    else (
+        "LeaveEase.storage.DatabaseStorage"
+        if _DATABASE_STORAGE_ENABLED
+        else "django.core.files.storage.FileSystemStorage"
+    )
 )
 
 STORAGES = {

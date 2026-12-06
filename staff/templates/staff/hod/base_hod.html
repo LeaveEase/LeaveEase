@@ -2,18 +2,23 @@
 
 {% block sidebar_nav %}
 <li><a href="{% url 'staff:hod_overview' %}" class="{% if active_section == 'overview' %}active{% endif %}">Overview</a></li>
-<li><a href="{% url 'staff:hod_pending' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Final Approvals</a></li>
-<li><a href="{% url 'staff:hod_approved' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Applications</a></li>
-<li><a href="{% url 'staff:hod_rejected' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Applications</a></li>
+
+<li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
+    Leave Management
+</li>
+<li><a href="{% url 'staff:hod_pending' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Leave Applications</a></li>
+<li><a href="{% url 'staff:hod_approved' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Leave Records</a></li>
+<li><a href="{% url 'staff:hod_rejected' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Leave Records</a></li>
+<li><a href="{% url 'staff:hod_monthly_report' %}" class="{% if active_section == 'monthly_report' %}active{% endif %}">Monthly Leave Report</a></li>
+<li><a href="{% url 'staff:hod_three_month_report' %}" class="{% if active_section == 'three_month_report' %}active{% endif %}">Three-Month Leave Report</a></li>
+<li><a href="{% url 'staff:hod_reports' %}" class="{% if active_section == 'reports' %}active{% endif %}">Leave Analytics Overview</a></li>
+
+<li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
+    Department Administration
+</li>
 <li><a href="{% url 'staff:hod_students' %}" class="{% if active_section == 'students' %}active{% endif %}">Student Management</a></li>
 <li><a href="{% url 'staff:hod_staff' %}" class="{% if active_section == 'staff' %}active{% endif %}">Staff Management</a></li>
 <li><a href="{% url 'staff:hod_staff_requests' %}" class="{% if active_section == 'staff_requests' %}active{% endif %}">Staff Approvals</a></li>
 <li><a href="{% url 'staff:hod_calendar' %}" class="{% if active_section == 'calendar' %}active{% endif %}">Academic Calendar</a></li>
-<li><a href="{% url 'staff:hod_attendance' %}" class="{% if active_section == 'attendance' %}active{% endif %}">Attendance Management</a></li>
-<li><a href="{% url 'attendance:manage_teaching_days' %}" class="{% if active_section == 'teaching_days' %}active{% endif %}">Manage Teaching Days</a></li>
-<li><a href="{% url 'attendance:red_list' %}" class="{% if active_section == 'red_list' %}active{% endif %}" style="color: var(--color-danger); font-weight: 600;">&#9888; Red List (&lt;75%)</a></li>
-<li><a href="{% url 'attendance:reports' %}" class="{% if active_section == 'attendance_reports' %}active{% endif %}">Periodic Attendance Reports</a></li>
-<li><a href="{% url 'staff:hod_reports' %}" class="{% if active_section == 'reports' %}active{% endif %}">Leave Reports &amp; Analytics</a></li>
 <li><a href="{% url 'accounts:profile' %}" class="{% if active_section == 'profile' %}active{% endif %}">My Profile</a></li>
 {% endblock %}
-

@@ -1,0 +1,27 @@
+<div class="card" style="margin-bottom: 18px; padding: 14px 18px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div>
+            <span style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-gray-500); font-weight: 700; display: block;">
+                Leave Management
+            </span>
+            <strong style="font-size: 1rem; color: var(--color-gray-900);">{{ role_scope_label }}</strong>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <a href="{% url nav_urls.pending %}" class="btn {% if active_section == 'pending' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Pending Leave Applications
+            </a>
+            <a href="{% url nav_urls.approved %}" class="btn {% if active_section == 'approved' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Approved Leave Records
+            </a>
+            <a href="{% url nav_urls.rejected %}" class="btn {% if active_section == 'rejected' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Rejected Leave Records
+            </a>
+            <a href="{% url nav_urls.monthly %}" class="btn {% if active_section == 'monthly_report' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Monthly Leave Report
+            </a>
+            <a href="{% url nav_urls.three_month %}" class="btn {% if active_section == 'three_month_report' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Three-Month Leave Report
+            </a>
+        </div>
+    </div>
+</div>

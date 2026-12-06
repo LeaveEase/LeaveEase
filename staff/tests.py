@@ -239,7 +239,8 @@ class MentorDashboardTests(TestCase):
         response = self.client.get(f'/staff/mentor/students/{self.student_a_profile.pk}/')
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'staff/mentor/student_detail.html')
-        self.assertContains(response, '90.0%')
+        self.assertContains(response, 'Tanishka Admuthe')
+        self.assertContains(response, 'Leave Application History')
 
     # --- 3. Opening Application Details ---
 
@@ -278,9 +279,17 @@ class MentorDashboardTests(TestCase):
         self.assertEqual(approval.decision, Approval.Decision.APPROVED)
         self.assertEqual(approval.remark, 'Verified with parent via phone. Recommended.')
 
-        # Application now appears in Approved Requests section
+        # Intermediate Mentor approval (PENDING_TEACHER) MUST NOT appear in Final Approved Leave Records
         app_list_resp = self.client.get('/staff/mentor/approved/')
-        self.assertContains(app_list_resp, f'#{self.leave_a.id}')
+        self.assertNotIn(self.leave_a.id, [r.application.id for r in app_list_resp.context['records']])
+        self.assertNotContains(app_list_resp, f'<strong>#{self.leave_a.id}</strong>')
+
+        # Once finalized by HOD (APPROVED), it DOES appear in Mentor's Final Approved Leave Records
+        self.leave_a.status = LeaveApplication.Status.APPROVED
+        self.leave_a.save()
+        final_resp = self.client.get('/staff/mentor/approved/')
+        self.assertIn(self.leave_a.id, [r.application.id for r in final_resp.context['records']])
+        self.assertContains(final_resp, f'<strong>#{self.leave_a.id}</strong>')
 
     # --- 5. Rejection Flow ---
 
@@ -609,8 +618,7 @@ class ClassTeacherDashboardTests(TestCase):
         self.assertContains(response, '263101')
         self.assertContains(response, 'Section A')
         self.assertContains(response, '+919876543210')
-        self.assertContains(response, f'{self.attendance_a.percentage}%')  # Attendance percentage
-        self.assertContains(response, 'Low Attendance Alert')  # < 75% warning
+        self.assertNotContains(response, 'Low Attendance Alert')
 
         # Original Application
         self.assertContains(response, 'Attending cousin wedding in hometown with family.')
@@ -1027,7 +1035,7 @@ class HODDashboardTests(TestCase):
         self.assertEqual(response.context['rejected_count'], 1)
         self.assertEqual(response.context['total_students'], 1)
         self.assertEqual(response.context['total_staff'], 2)
-        self.assertEqual(response.context['low_attendance_count'], 1)
+        self.assertNotIn('low_attendance_count', response.context)
         self.assertContains(response, '263101')
         self.assertContains(response, 'Attending international academic conference.')
 
@@ -1082,8 +1090,7 @@ class HODDashboardTests(TestCase):
         # Student info
         self.assertContains(response, 'Alice Student')
         self.assertContains(response, '263101')
-        self.assertContains(response, '70.0%')  # Low attendance warning
-        self.assertContains(response, 'Low Attendance Alert')
+        self.assertNotContains(response, 'Low Attendance Alert')
 
         # Application details
         self.assertContains(response, 'Attending international academic conference.')
@@ -1194,7 +1201,6 @@ class HODDashboardTests(TestCase):
         detail_response = self.client.get(f'/staff/hod/students/{self.student_profile.pk}/')
         self.assertEqual(detail_response.status_code, 200)
         self.assertContains(detail_response, 'Alice Student')
-        self.assertContains(detail_response, '70.0%')
         self.assertContains(detail_response, 'Attending international academic conference.')
 
     # --- 8. Staff Management ---
@@ -1235,28 +1241,13 @@ class HODDashboardTests(TestCase):
         self.assertContains(del_response, 'deleted from academic calendar')
         self.assertFalse(AcademicCalendar.objects.filter(pk=event.pk).exists())
 
-    # --- 10. Attendance Management ---
+    # --- 10. Retired Attendance Routes ---
 
-    def test_hod_attendance_management_and_adjustment(self):
-        """HOD can monitor attendance, view low attendance filter, and adjust figures."""
+    def test_hod_attendance_management_removed(self):
+        """Attendance management routes on HOD dashboard are removed and return 404."""
         self.client.login(username='hod_user', password='Password@123')
-
-        # List with low attendance filter
-        response = self.client.get('/staff/hod/attendance/?low_only=1')
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '263101')
-        self.assertContains(response, 'Low Attendance (&lt;75%)')
-
-        # Edit attendance
-        edit_response = self.client.post(f'/staff/hod/attendance/{self.attendance.pk}/edit/', {
-            'total_classes': 100,
-            'attended_classes': 80,  # Adjusted to 80% (now >= 75%)
-        }, follow=True)
-
-        self.assertContains(edit_response, 'updated successfully (80.0%)')
-        self.attendance.refresh_from_db()
-        self.assertEqual(self.attendance.attended_classes, 80)
-        self.assertFalse(self.attendance.is_low_attendance)
+        self.assertEqual(self.client.get('/staff/hod/attendance/').status_code, 404)
+        self.assertEqual(self.client.get(f'/staff/hod/attendance/{self.attendance.pk}/edit/').status_code, 404)
 
     # --- 11. Reports & Analytics ---
 
@@ -1291,6 +1282,323 @@ class HODDashboardTests(TestCase):
 
             res_reports = self.client.get('/staff/hod/reports/')
             self.assertEqual(res_reports.status_code, 403, f"{username} should be blocked from /staff/hod/reports/")
+
+
+@override_settings(DATABASES=TEST_DATABASES)
+class LeaveRecordsAndReportsComprehensiveTest(TestCase):
+    """
+    Comprehensive verification for Leave Records, Monthly Reports, and Three-Month Reports
+    across Mentor, Class Teacher, and HOD dashboards:
+    - Attendance module removed from navigation
+    - Leave Management section & 5 links visible on all 3 dashboards
+    - Strict Final APPROVED / REJECTED rules (no intermediate approval leakage)
+    - Single counting despite multiple Approval records
+    - Accurate Half-Day (0.5d) & multi-month overlapping days
+    - Cross-year Three-Month period calculation (e.g. Nov 2026 -> Dec 2026 -> Jan 2027)
+    - CSV & Excel exports
+    - Strict role & department authorization isolation
+    """
+
+    def setUp(self):
+        from django.utils import timezone
+        self.dept_mca = Department.objects.create(name='Master of Computer Applications', code='MCA')
+        self.dept_mba = Department.objects.create(name='Master of Business Administration', code='MBA')
+
+        self.mentor_a = User.objects.create_user(
+            username='rpt_mentor_a', password='Password@123', role=User.Role.MENTOR, first_name='Mentor', last_name='Alpha'
+        )
+        self.mentor_b = User.objects.create_user(
+            username='rpt_mentor_b', password='Password@123', role=User.Role.MENTOR, first_name='Mentor', last_name='Beta'
+        )
+        self.teacher_a = User.objects.create_user(
+            username='rpt_teacher_a', password='Password@123', role=User.Role.CLASS_TEACHER, first_name='Teacher', last_name='Alpha'
+        )
+        self.teacher_b = User.objects.create_user(
+            username='rpt_teacher_b', password='Password@123', role=User.Role.CLASS_TEACHER, first_name='Teacher', last_name='Beta'
+        )
+        self.hod_mca = User.objects.create_user(
+            username='rpt_hod_mca', password='Password@123', role=User.Role.HOD, first_name='HOD', last_name='MCA', is_staff=True
+        )
+        self.hod_mba = User.objects.create_user(
+            username='rpt_hod_mba', password='Password@123', role=User.Role.HOD, first_name='HOD', last_name='MBA', is_staff=True
+        )
+        StaffProfile.objects.create(user=self.hod_mca, department=self.dept_mca, designation='HOD MCA', staff_id='HODMCA')
+        StaffProfile.objects.create(user=self.hod_mba, department=self.dept_mba, designation='HOD MBA', staff_id='HODMBA')
+
+        self.st_a_user = User.objects.create_user(
+            username='rpt_st_a', password='Password@123', role=User.Role.STUDENT, first_name='Aarav', last_name='Desai'
+        )
+        self.st_a = StudentProfile.objects.create(
+            user=self.st_a_user,
+            department=self.dept_mca,
+            academic_year='1st Year',
+            batch='2026-2028',
+            section='A',
+            roll_number='MCA101',
+            whatsapp_number='9800000001',
+            mentor=self.mentor_a,
+            class_teacher=self.teacher_a,
+        )
+
+        self.st_b_user = User.objects.create_user(
+            username='rpt_st_b', password='Password@123', role=User.Role.STUDENT, first_name='Diya', last_name='Mehta'
+        )
+        self.st_b = StudentProfile.objects.create(
+            user=self.st_b_user,
+            department=self.dept_mba,
+            academic_year='1st Year',
+            batch='2026-2028',
+            section='B',
+            roll_number='MBA201',
+            whatsapp_number='9800000002',
+            mentor=self.mentor_b,
+            class_teacher=self.teacher_b,
+        )
+
+        tz = timezone.get_current_timezone()
+
+        # 1. Nov 2026: Final APPROVED 3-day leave (has 3 Approval rows -> must count ONCE!)
+        self.app_nov_approved = LeaveApplication.objects.create(
+            student=self.st_a,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 11, 10),
+            to_date=datetime.date(2026, 11, 12),
+            reason='Family function in Pune.',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app_nov_approved.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2026, 11, 5, 10, 0), tz)
+        )
+        a1 = Approval.objects.create(application=self.app_nov_approved, level=Approval.Level.MENTOR, authority=self.mentor_a, decision=Approval.Decision.APPROVED, remark='Mentor OK')
+        a2 = Approval.objects.create(application=self.app_nov_approved, level=Approval.Level.CLASS_TEACHER, authority=self.teacher_a, decision=Approval.Decision.APPROVED, remark='CT OK')
+        a3 = Approval.objects.create(application=self.app_nov_approved, level=Approval.Level.HOD, authority=self.hod_mca, decision=Approval.Decision.APPROVED, remark='HOD Final OK')
+        Approval.objects.filter(pk__in=[a1.pk, a2.pk, a3.pk]).update(
+            decision_date=timezone.make_aware(datetime.datetime(2026, 11, 6, 14, 0), tz)
+        )
+
+        # 2. Dec 2026: Final APPROVED Half-Day (0.5d) + spanning cross-month Dec 30 -> Jan 2 APPROVED (4d total: 2d Dec + 2d Jan)
+        self.app_dec_half = LeaveApplication.objects.create(
+            student=self.st_a,
+            leave_type=LeaveApplication.LeaveType.HALF_DAY,
+            half_day_session=LeaveApplication.HalfDaySession.FORENOON,
+            from_date=datetime.date(2026, 12, 8),
+            to_date=datetime.date(2026, 12, 8),
+            reason='Dental checkup.',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app_dec_half.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 4, 9, 30), tz)
+        )
+        h_dec = Approval.objects.create(application=self.app_dec_half, level=Approval.Level.HOD, authority=self.hod_mca, decision=Approval.Decision.APPROVED, remark='Half day approved')
+        Approval.objects.filter(pk=h_dec.pk).update(decision_date=timezone.make_aware(datetime.datetime(2026, 12, 5, 11, 0), tz))
+
+        self.app_dec_span = LeaveApplication.objects.create(
+            student=self.st_a,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 12, 30),
+            to_date=datetime.date(2027, 1, 2),
+            reason='Outstation academic seminar.',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app_dec_span.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 20, 11, 0), tz)
+        )
+        h_span = Approval.objects.create(application=self.app_dec_span, level=Approval.Level.HOD, authority=self.hod_mca, decision=Approval.Decision.APPROVED, remark='Seminar approved')
+        Approval.objects.filter(pk=h_span.pk).update(decision_date=timezone.make_aware(datetime.datetime(2026, 12, 22, 16, 0), tz))
+
+        # 3. Dec 2026: REJECTED at Class Teacher stage (after Mentor approved -> Mentor & CT & HOD all see as REJECTED)
+        self.app_dec_rejected_ct = LeaveApplication.objects.create(
+            student=self.st_a,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 12, 15),
+            to_date=datetime.date(2026, 12, 16),
+            reason='Personal travel.',
+            status=LeaveApplication.Status.REJECTED,
+            rejection_stage='CLASS_TEACHER',
+        )
+        LeaveApplication.objects.filter(pk=self.app_dec_rejected_ct.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 10, 12, 0), tz)
+        )
+        Approval.objects.create(application=self.app_dec_rejected_ct, level=Approval.Level.MENTOR, authority=self.mentor_a, decision=Approval.Decision.APPROVED, remark='Forwarded')
+        r_ct = Approval.objects.create(application=self.app_dec_rejected_ct, level=Approval.Level.CLASS_TEACHER, authority=self.teacher_a, decision=Approval.Decision.REJECTED, remark='Internal test scheduled on Dec 15.')
+        Approval.objects.filter(pk=r_ct.pk).update(decision_date=timezone.make_aware(datetime.datetime(2026, 12, 11, 15, 0), tz))
+
+        # 4. Jan 2027: Pending Teacher (Mentor already approved -> MUST NOT appear in Approved or Rejected!)
+        self.app_jan_pending = LeaveApplication.objects.create(
+            student=self.st_a,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2027, 1, 18),
+            to_date=datetime.date(2027, 1, 19),
+            reason='Workshop attendance.',
+            status=LeaveApplication.Status.PENDING_TEACHER,
+        )
+        LeaveApplication.objects.filter(pk=self.app_jan_pending.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2027, 1, 10, 10, 0), tz)
+        )
+        Approval.objects.create(application=self.app_jan_pending, level=Approval.Level.MENTOR, authority=self.mentor_a, decision=Approval.Decision.APPROVED, remark='Mentor intermediate OK')
+
+        # 5. Dec 2026: Student B (MBA / Mentor B / Teacher B) APPROVED leave for strict isolation testing
+        self.app_other_dept = LeaveApplication.objects.create(
+            student=self.st_b,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 12, 12),
+            to_date=datetime.date(2026, 12, 13),
+            reason='MBA industry visit.',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app_other_dept.pk).update(
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 6, 10, 0), tz)
+        )
+        Approval.objects.create(application=self.app_other_dept, level=Approval.Level.HOD, authority=self.hod_mba, decision=Approval.Decision.APPROVED, remark='MBA HOD OK')
+
+    def test_leave_management_sidebar_links_across_all_three_dashboards(self):
+        cases = [
+            ('rpt_mentor_a', '/staff/mentor/', ['/staff/mentor/pending/', '/staff/mentor/approved/', '/staff/mentor/rejected/', '/staff/mentor/reports/monthly/', '/staff/mentor/reports/three-month/']),
+            ('rpt_teacher_a', '/staff/teacher/', ['/staff/teacher/pending/', '/staff/teacher/approved/', '/staff/teacher/rejected/', '/staff/teacher/reports/monthly/', '/staff/teacher/reports/three-month/']),
+            ('rpt_hod_mca', '/staff/hod/', ['/staff/hod/pending/', '/staff/hod/approved/', '/staff/hod/rejected/', '/staff/hod/reports/monthly/', '/staff/hod/reports/three-month/']),
+        ]
+        for username, overview_url, expected_links in cases:
+            self.client.login(username=username, password='Password@123')
+            resp = self.client.get(overview_url)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'Leave Management')
+            for link in expected_links:
+                self.assertContains(resp, link)
+            self.client.logout()
+
+    def test_approved_and_rejected_records_enforce_final_status_only(self):
+        for username, base_url in [
+            ('rpt_mentor_a', '/staff/mentor'),
+            ('rpt_teacher_a', '/staff/teacher'),
+            ('rpt_hod_mca', '/staff/hod'),
+        ]:
+            self.client.login(username=username, password='Password@123')
+
+            approved_resp = self.client.get(f'{base_url}/approved/')
+            self.assertEqual(approved_resp.status_code, 200)
+            approved_ids = [r.application.id for r in approved_resp.context['records']]
+            self.assertIn(self.app_nov_approved.id, approved_ids)
+            self.assertIn(self.app_dec_half.id, approved_ids)
+            self.assertContains(approved_resp, 'HOD MCA')
+            # Must NOT leak intermediate Mentor-approved pending app, rejected app, or other dept student!
+            self.assertNotIn(self.app_jan_pending.id, approved_ids)
+            self.assertNotIn(self.app_dec_rejected_ct.id, approved_ids)
+            self.assertNotIn(self.app_other_dept.id, approved_ids)
+            self.assertNotContains(approved_resp, f'<strong>#{self.app_other_dept.id}</strong>')
+
+            rejected_resp = self.client.get(f'{base_url}/rejected/')
+            self.assertEqual(rejected_resp.status_code, 200)
+            rejected_ids = [r.application.id for r in rejected_resp.context['records']]
+            self.assertIn(self.app_dec_rejected_ct.id, rejected_ids)
+            self.assertContains(rejected_resp, 'Teacher Alpha')
+            self.assertContains(rejected_resp, 'Internal test scheduled on Dec 15.')
+            self.assertNotIn(self.app_jan_pending.id, rejected_ids)
+            self.assertNotIn(self.app_nov_approved.id, rejected_ids)
+            self.assertNotIn(self.app_other_dept.id, rejected_ids)
+            self.assertNotContains(rejected_resp, f'<strong>#{self.app_other_dept.id}</strong>')
+            self.client.logout()
+
+    def test_monthly_report_december_2026_exact_calculations_and_single_counting(self):
+        """
+        Dec 2026 submitted apps for MCA Student A:
+        - app_dec_half (APPROVED, 0.5d, Dec 8)
+        - app_dec_span (APPROVED, 4d total, Dec 30-Jan 2 -> 2d falling in Dec!)
+        - app_dec_rejected_ct (REJECTED at CLASS_TEACHER, 2d -> 0 approved days!)
+        Total submitted = 3, Approved = 2, Rejected = 1, Pending = 0,
+        Approved Days (Submitted Apps) = 4.5, Approved Days Falling in Dec = 2.5.
+        """
+        self.client.login(username='rpt_hod_mca', password='Password@123')
+        resp = self.client.get('/staff/hod/reports/monthly/?month=12&year=2026')
+        self.assertEqual(resp.status_code, 200)
+        summary = resp.context['report']['summary']
+        self.assertEqual(summary['submitted_total'], 3)
+        self.assertEqual(summary['submitted_approved'], 2)
+        self.assertEqual(summary['submitted_rejected'], 1)
+        self.assertEqual(summary['submitted_pending'], 0)
+        self.assertEqual(summary['submitted_approved_days_display'], '4.5')
+        self.assertEqual(summary['leave_days_in_period_display'], '2.5')
+        self.assertEqual(summary['rejected_by_stage'], {'MENTOR': 0, 'CLASS_TEACHER': 1, 'HOD': 0})
+        # Multi-month app appears once and is clearly badged
+        self.assertContains(resp, 'Multi-month')
+        # Student B (MBA) MUST NOT appear in MCA HOD report
+        report_ids = [r.application.id for r in resp.context['report']['records']]
+        self.assertNotIn(self.app_other_dept.id, report_ids)
+        self.assertNotContains(resp, f'<strong>#{self.app_other_dept.id}</strong>')
+
+    def test_three_month_report_cross_year_nov_2026_to_jan_2027(self):
+        """
+        Cross-year window starting Nov 2026 -> Nov 2026, Dec 2026, Jan 2027:
+        - Nov 2026: 1 submitted, 1 approved (3 Approval rows -> counted ONCE!), 3 approved days
+        - Dec 2026: 3 submitted, 2 approved, 1 rejected, 0 pending (4.5 submitted days, 2.5 days in Dec)
+        - Jan 2027: 1 submitted (PENDING_TEACHER), 0 approved, 0 rejected, 1 pending (0 submitted approved days, 2 days in Jan from Dec spanning leave!)
+        Combined: Total=5, Approved=3, Rejected=1, Pending=1, Submitted Approved Days=7.5, Days in Period=7.5.
+        """
+        self.client.login(username='rpt_mentor_a', password='Password@123')
+        resp = self.client.get('/staff/mentor/reports/three-month/?month=11&year=2026')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'November 2026')
+        self.assertContains(resp, 'December 2026')
+        self.assertContains(resp, 'January 2027')
+
+        summary = resp.context['report']['summary']
+        self.assertEqual(summary['submitted_total'], 5)
+        self.assertEqual(summary['submitted_approved'], 3)
+        self.assertEqual(summary['submitted_rejected'], 1)
+        self.assertEqual(summary['submitted_pending'], 1)
+        self.assertEqual(summary['submitted_approved_days_display'], '7.5')
+        self.assertEqual(summary['leave_days_in_period_display'], '7.5')
+
+        breakdown = summary['monthly_breakdown']
+        self.assertEqual([m['label'] for m in breakdown], ['November 2026', 'December 2026', 'January 2027'])
+        self.assertEqual((breakdown[0]['total'], breakdown[0]['approved'], breakdown[0]['approved_days_in_month_display']), (1, 1, '3'))
+        self.assertEqual((breakdown[1]['total'], breakdown[1]['approved'], breakdown[1]['rejected'], breakdown[1]['approved_days_in_month_display']), (3, 2, 1, '2.5'))
+        self.assertEqual((breakdown[2]['total'], breakdown[2]['pending'], breakdown[2]['approved_days_submitted_display'], breakdown[2]['approved_days_in_month_display']), (1, 1, '0', '2'))
+
+    def test_report_csv_and_excel_exports(self):
+        self.client.login(username='rpt_teacher_a', password='Password@123')
+        csv_resp = self.client.get('/staff/teacher/reports/monthly/?month=12&year=2026&export=csv')
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn('text/csv', csv_resp['Content-Type'])
+        self.assertIn('leave_monthly_report_class_teacher_2026_12.csv', csv_resp['Content-Disposition'])
+        csv_body = csv_resp.content.decode('utf-8')
+        self.assertIn(f'#{self.app_dec_half.id}', csv_body)
+        self.assertNotIn(f'#{self.app_other_dept.id}', csv_body)
+
+        xls_resp = self.client.get('/staff/teacher/reports/three-month/?month=11&year=2026&export=excel')
+        self.assertEqual(xls_resp.status_code, 200)
+        self.assertIn('application/vnd.ms-excel', xls_resp['Content-Type'])
+        xls_body = xls_resp.content.decode('utf-8')
+        self.assertIn('Monthly Breakdown', xls_body)
+        self.assertIn('November 2026', xls_body)
+        self.assertIn('January 2027', xls_body)
+
+    def test_role_security_and_cross_department_blocking(self):
+        # Student cannot access any staff report
+        self.client.login(username='rpt_st_a', password='Password@123')
+        for url in [
+            '/staff/mentor/reports/monthly/',
+            '/staff/teacher/reports/monthly/',
+            '/staff/hod/reports/monthly/',
+            '/staff/hod/reports/three-month/',
+        ]:
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.logout()
+
+        # Mentor cannot access Class Teacher or HOD reports
+        self.client.login(username='rpt_mentor_a', password='Password@123')
+        self.assertEqual(self.client.get('/staff/teacher/reports/monthly/').status_code, 403)
+        self.assertEqual(self.client.get('/staff/hod/reports/monthly/').status_code, 403)
+        self.client.logout()
+
+        # MBA HOD cannot inspect MCA student's application detail (403)
+        self.client.login(username='rpt_hod_mba', password='Password@123')
+        self.assertEqual(self.client.get(f'/staff/hod/application/{self.app_nov_approved.pk}/').status_code, 403)
+        # MBA HOD monthly report shows Student B only, not Student A
+        mba_resp = self.client.get('/staff/hod/reports/monthly/?month=12&year=2026')
+        mba_ids = [r.application.id for r in mba_resp.context['report']['records']]
+        self.assertIn(self.app_other_dept.id, mba_ids)
+        self.assertNotIn(self.app_dec_half.id, mba_ids)
+
 
 
 

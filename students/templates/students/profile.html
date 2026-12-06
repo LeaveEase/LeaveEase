@@ -10,9 +10,14 @@
         <div class="profile-hero__identity">
             <div class="profile-avatar--passport">
                 {% if profile.profile_photo %}
-                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Passport Photograph of {{ profile.user.get_full_name|default:profile.roll_number }}">
+                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}"
+                         alt="{{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}"
+                         onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+                    <span style="display: none; width: 100%; height: 100%; align-items: center; justify-content: center;">
+                        {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
+                    </span>
                 {% else %}
-                    {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
+                    {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|default:""|upper }}
                 {% endif %}
             </div>
             <div>
@@ -106,7 +111,12 @@
         <div class="profile-photo-panel">
             <div class="profile-avatar--passport">
                 {% if profile.profile_photo %}
-                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Current Passport Photograph">
+                    <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}"
+                         alt="Current Passport Photograph"
+                         onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+                    <span style="display: none; width: 100%; height: 100%; align-items: center; justify-content: center;">
+                        {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
+                    </span>
                 {% else %}
                     {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
                 {% endif %}
@@ -656,7 +666,12 @@
     <div class="profile-photo-panel">
         <div class="profile-avatar--passport">
             {% if profile.profile_photo %}
-                <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}" alt="Passport Photograph">
+                <img src="{% url 'students:student_photo' profile.pk %}?v={{ profile.profile_photo.name|urlencode }}"
+                     alt="Passport Photograph"
+                     onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+                <span style="display: none; width: 100%; height: 100%; align-items: center; justify-content: center;">
+                    {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
+                </span>
             {% else %}
                 {{ profile.user.first_name|slice:":1"|default:"S"|upper }}{{ profile.user.last_name|slice:":1"|upper }}
             {% endif %}

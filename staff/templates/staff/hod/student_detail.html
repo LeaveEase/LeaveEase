@@ -63,27 +63,7 @@
     </div>
 </div>
 
-<div style="display: grid; grid-template-columns: 1fr 2fr; gap: 24px; margin-bottom: 24px;">
-    <!-- Attendance Card -->
-    <div class="card" style="border-left: 4px solid {% if attendance and attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-        <h3 class="card__title">Attendance Standing</h3>
-        {% if attendance %}
-            <div style="display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px;">
-                <span style="font-size: 2rem; font-weight: 800; color: {% if attendance.is_low_attendance %}var(--color-danger){% else %}var(--color-success){% endif %};">
-                    {{ attendance.percentage }}%
-                </span>
-                <span style="color: var(--color-gray-500); font-size: 0.9rem;">
-                    ({{ attendance.attended_classes }}/{{ attendance.total_classes }} classes)
-                </span>
-            </div>
-            <a href="{% url 'staff:hod_attendance_edit' attendance.pk %}" class="btn btn--outline btn--sm">
-                Adjust Attendance Figures &rarr;
-            </a>
-        {% else %}
-            <p style="color: var(--color-gray-500); margin: 0;">No attendance record tracked for this student.</p>
-        {% endif %}
-    </div>
-
+<div style="margin-bottom: 24px;">
     <!-- Leave Applications Card -->
     <div class="card">
         <h3 class="card__title">Leave Applications ({{ applications.count }})</h3>
