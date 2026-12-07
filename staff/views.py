@@ -36,7 +36,10 @@ from accounts.services.lifecycle_service import (
     restore_user_account,
 )
 from django.utils import timezone
+from calendar_management.forms import HolidayForm
 from calendar_management.models import AcademicCalendar
+from calendar_management.services import get_holidays_queryset, get_user_department, inspect_date_range_calendar
+from calendar_management.views import _assert_hod_can_manage_holiday, _build_calendar_context
 from leave_management.models import LeaveApplication, LeaveDocument, Approval
 from leave_management.services import (
     build_period_leave_report,
@@ -668,6 +671,11 @@ def mentor_application_detail(request, pk):
         'mentor_approval': mentor_approval,
         'teacher_approval': teacher_approval,
         'hod_approval': hod_approval,
+        'calendar_breakdown': inspect_date_range_calendar(
+            application.from_date,
+            application.to_date,
+            department=application.student.department,
+        ),
         'form': form,
         'is_pending_mentor': application.status == LeaveApplication.Status.PENDING_MENTOR and not mentor_approval,
         'active_section': 'pending',
@@ -970,6 +978,11 @@ def teacher_application_detail(request, pk):
         'mentor_approval': mentor_approval,
         'teacher_approval': teacher_approval,
         'hod_approval': hod_approval,
+        'calendar_breakdown': inspect_date_range_calendar(
+            application.from_date,
+            application.to_date,
+            department=application.student.department,
+        ),
         'form': form,
         'is_pending_teacher': application.status == LeaveApplication.Status.PENDING_TEACHER and not teacher_approval,
         'active_section': 'pending',
@@ -1022,11 +1035,8 @@ def hod_overview(request):
         staff_qs = staff_qs.filter(staff_profile__department=dept)
     total_staff = staff_qs.count()
 
-    # Academic calendar count
-    calendar_qs = AcademicCalendar.objects.all()
-    if dept:
-        calendar_qs = calendar_qs.filter(Q(department=dept) | Q(department__isnull=True))
-    calendar_events_count = calendar_qs.count()
+    # Official declared holidays count
+    calendar_events_count = get_holidays_queryset(dept if not request.user.is_superuser else None).count()
 
     # Pending staff registration approvals
     staff_req_qs = StaffRegistrationRequest.objects.filter(
@@ -1233,6 +1243,11 @@ def hod_application_detail(request, pk):
         'teacher_approval': teacher_approval,
         'hod_approval': hod_approval,
         'student_history': student_history,
+        'calendar_breakdown': inspect_date_range_calendar(
+            application.from_date,
+            application.to_date,
+            department=application.student.department,
+        ),
         'form': form,
         'is_pending_hod': application.status == LeaveApplication.Status.PENDING_HOD and not hod_approval,
         'active_section': 'pending',
@@ -1976,49 +1991,83 @@ def hod_assign_staff(request):
 @role_required(User.Role.HOD)
 def hod_calendar(request):
     """
-    HOD Section 7: Academic Calendar Management.
-    Displays institutional schedule milestones and provides form to publish new events.
+    HOD Section 7: ASM Institution Academic Calendar & Manage Holidays.
+    Normal dates are Teaching Days automatically; HOD declares, edits, or deletes Holidays.
     """
-    staff_profile = _get_mentor_profile(request.user)
-    dept = staff_profile.department if staff_profile and staff_profile.department else None
-
-    events = AcademicCalendar.objects.select_related('department', 'maintained_by')
-    if dept:
-        events = events.filter(Q(department=dept) | Q(department__isnull=True))
-    events = events.order_by('start_date')
-
-    form = AcademicCalendarForm(request.POST or None)
+    hod_dept = get_user_department(request.user)
     if request.method == 'POST':
+        form = HolidayForm(request.POST, user=request.user, hod_department=hod_dept)
         if form.is_valid():
-            event = form.save(commit=False)
-            event.maintained_by = request.user
-            event.save()
-            messages.success(request, f'Academic calendar event "{event.title}" published successfully.')
-            return redirect('staff:hod_calendar')
-        else:
-            messages.error(request, 'Please correct the errors in the event submission form.')
+            holiday = form.save(commit=False)
+            holiday.maintained_by = request.user
+            holiday.save()
+            messages.success(
+                request,
+                f'Holiday "{holiday.holiday_info}" on {holiday.calendar_date.strftime("%d-%m-%Y")} published successfully.'
+            )
+            return redirect(f'{request.path}?year={holiday.calendar_date.year}&month={holiday.calendar_date.month}')
+        messages.error(request, 'Please correct the errors in the holiday form below.')
 
-    context = {
-        'events': events,
-        'total_count': events.count(),
-        'form': form,
-        'page_heading': 'Academic Calendar Management',
-        'active_section': 'calendar',
-    }
+    context = _build_calendar_context(request, include_manage_form=True)
+    context['page_heading'] = 'ASM Institution Academic Calendar'
+    context['active_section'] = 'calendar'
+    context['manage_post_url'] = 'staff:hod_calendar'
     return render(request, 'staff/hod/calendar.html', context)
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_calendar_edit(request, pk):
+    """Edit an existing HOD-declared holiday within authorized scope."""
+    entry = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, entry)
+
+    hod_dept = get_user_department(request.user)
+    form = HolidayForm(
+        request.POST or None,
+        instance=entry,
+        user=request.user,
+        hod_department=hod_dept,
+    )
+    if request.method == 'POST' and form.is_valid():
+        updated = form.save(commit=False)
+        updated.maintained_by = request.user
+        updated.save()
+        messages.success(
+            request,
+            f'Holiday "{updated.holiday_info}" ({updated.calendar_date.strftime("%d-%m-%Y")}) updated successfully.'
+        )
+        return redirect(f'/staff/hod/calendar/?year={updated.calendar_date.year}&month={updated.calendar_date.month}')
+
+    return render(request, 'calendar_management/edit_holiday.html', {
+        'base_template': 'staff/hod/base_hod.html',
+        'cancel_url_name': 'staff:hod_calendar',
+        'form': form,
+        'entry': entry,
+        'page_heading': 'Edit Holiday',
+        'active_section': 'calendar',
+    })
 
 
 @login_required
 @role_required(User.Role.HOD)
 def hod_calendar_delete(request, pk):
     """
-    Deletes an academic calendar event maintained by HOD.
+    Deletes an academic calendar holiday maintained by HOD.
+    Once removed, that date automatically becomes a Teaching Day again.
     """
     event = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, event)
     if request.method == 'POST':
-        title = event.title
+        title = event.holiday_info or event.title or str(event.calendar_date)
+        cal_date = event.calendar_date or event.start_date
         event.delete()
-        messages.success(request, f'Event "{title}" deleted from academic calendar.')
+        messages.success(
+            request,
+            f'Holiday "{title}" deleted from academic calendar. That date is now a Teaching Day.'
+        )
+        if cal_date:
+            return redirect(f'/staff/hod/calendar/?year={cal_date.year}&month={cal_date.month}')
     return redirect('staff:hod_calendar')
 
 

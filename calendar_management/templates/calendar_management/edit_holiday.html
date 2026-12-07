@@ -1,0 +1,75 @@
+{% extends base_template|default:"calendar_management/base_calendar.html" %}
+
+{% block title %}Edit Holiday – ASM Institution Calendar{% endblock %}
+{% block page_title %}Edit Holiday{% endblock %}
+
+{% block content %}
+<div style="margin-bottom: 16px;">
+    <a href="{% url cancel_url_name|default:'calendar_management:overview' %}" class="btn btn--outline btn--sm">&larr; Back to Academic Calendar</a>
+</div>
+
+<div style="max-width: 620px; margin: 0 auto;">
+    <div class="card">
+        <h3 class="card__title" style="margin-bottom: 16px;">
+            Edit Holiday: {{ entry.holiday_info|default:entry.title }} ({{ entry.calendar_date|default:entry.start_date|date:"d-m-Y" }})
+        </h3>
+        <form method="post" action="">
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+            <div class="alert alert--danger" style="margin-bottom: 14px;">
+                {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+            </div>
+            {% endif %}
+
+            <div class="form-group">
+                <label for="{{ form.holiday_date.id_for_label }}">Holiday Date *</label>
+                {{ form.holiday_date }}
+                {% for error in form.holiday_date.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div class="form-group">
+                <label for="{{ form.holiday_name.id_for_label }}">Holiday Name *</label>
+                {{ form.holiday_name }}
+                {% for error in form.holiday_name.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div class="form-group">
+                <label for="{{ form.scope.id_for_label }}">Applicable Scope *</label>
+                {{ form.scope }}
+                {% for error in form.scope.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div class="form-group" id="holidayDeptGroup">
+                <label for="{{ form.department.id_for_label }}">Department (if Department-specific)</label>
+                {{ form.department }}
+                {% for error in form.department.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div class="form-group">
+                <label for="{{ form.description.id_for_label }}">Description / Remarks (Optional)</label>
+                {{ form.description }}
+                {% for error in form.description.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div style="display: flex; gap: 12px; margin-top: 20px;">
+                <button type="submit" class="btn btn--primary" style="flex: 1; padding: 12px; font-weight: 700;">
+                    Update Holiday
+                </button>
+                <a href="{% url cancel_url_name|default:'calendar_management:overview' %}" class="btn btn--outline" style="padding: 12px;">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(function () {
+    var scopeEl = document.getElementById('id_scope');
+    var deptGroup = document.getElementById('holidayDeptGroup');
+    if (!scopeEl || !deptGroup) return;
+    function syncScope() {
+        deptGroup.style.display = scopeEl.value === 'DEPARTMENT' ? '' : 'none';
+    }
+    scopeEl.addEventListener('change', syncScope);
+    syncScope();
+})();
+</script>
+{% endblock %}

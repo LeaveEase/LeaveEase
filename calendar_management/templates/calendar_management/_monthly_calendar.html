@@ -1,0 +1,82 @@
+<!-- Reusable ASM Institution Academic Calendar Monthly Grid (Mon - Sun) -->
+<div class="card" style="margin-bottom: 24px;">
+    <div class="asm-cal-header">
+        <div>
+            <h2 style="font-size: 1.35rem; font-weight: 800; color: #0f2b4c; margin: 0 0 4px 0;">
+                ASM Institution Academic Calendar
+            </h2>
+            <p style="font-size: 0.86rem; color: var(--color-gray-500); margin: 0;">
+                Showing <strong>{{ calendar_grid.month_year_label }}</strong> &bull;
+                {{ calendar_grid.teaching_days_count }} Teaching Day(s) &bull;
+                {{ calendar_grid.holidays_count }} Declared Holiday(s)
+            </p>
+        </div>
+
+        <div class="asm-cal-nav">
+            <a href="?year={{ calendar_grid.prev_year }}&amp;month={{ calendar_grid.prev_month }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">
+                &larr; {{ calendar_grid.prev_label }}
+            </a>
+            <a href="?year={{ calendar_grid.today.year }}&amp;month={{ calendar_grid.today.month }}" class="btn btn--secondary btn--sm">
+                Today ({{ calendar_grid.today|date:"d-m-Y" }})
+            </a>
+            <a href="?year={{ calendar_grid.next_year }}&amp;month={{ calendar_grid.next_month }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">
+                {{ calendar_grid.next_label }} &rarr;
+            </a>
+        </div>
+    </div>
+
+    <div class="asm-cal-legend">
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--teaching"></span>
+            TEACHING DAY (Default for all normal dates)
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--holiday"></span>
+            HOLIDAY (Declared by HOD)
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--today"></span>
+            Today ({{ calendar_grid.today|date:"d-m-Y" }})
+        </span>
+    </div>
+
+    <div class="asm-cal-scroll">
+        <table class="asm-cal-grid" aria-label="ASM Institution Academic Calendar for {{ calendar_grid.month_year_label }}">
+            <thead>
+                <tr>
+                    {% for day_header in calendar_grid.weekday_headers %}
+                        <th>{{ day_header }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for week in calendar_grid.weeks %}
+                <tr>
+                    {% for cell in week %}
+                    <td class="asm-cal-cell {% if not cell.in_month %}asm-cal-cell--out{% endif %} {% if cell.is_holiday %}asm-cal-cell--holiday{% else %}asm-cal-cell--teaching{% endif %} {% if cell.is_today %}asm-cal-cell--today{% endif %}">
+                        <div class="asm-cal-cell__top">
+                            <span class="asm-cal-cell__num">{{ cell.day_num }}</span>
+                            {% if cell.is_today %}
+                                <span class="asm-cal-today-tag">Today</span>
+                            {% endif %}
+                        </div>
+
+                        {% if cell.is_holiday %}
+                            <span class="asm-cal-status-pill asm-cal-status-pill--holiday">HOLIDAY</span>
+                            {% for h in cell.holidays %}
+                                <div class="asm-cal-holiday-name" title="{{ h.description|default:h.name }}">
+                                    {{ h.name }}
+                                    <span class="asm-cal-holiday-scope">{{ h.scope_label }}</span>
+                                </div>
+                            {% endfor %}
+                        {% else %}
+                            <span class="asm-cal-status-pill asm-cal-status-pill--teaching">TEACHING DAY</span>
+                        {% endif %}
+                    </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>

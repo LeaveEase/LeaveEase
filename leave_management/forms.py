@@ -9,7 +9,9 @@ import os
 import re
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.utils.text import get_valid_filename
+from calendar_management.services import get_allowed_leave_date_bounds
 from .models import LeaveApplication, LeaveDocument, Approval
 
 
@@ -68,6 +70,21 @@ class LeaveApplicationForm(forms.ModelForm):
             }),
         }
 
+    def __init__(self, *args, today=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.today = today or timezone.localdate()
+        self.min_date, self.max_date = get_allowed_leave_date_bounds(today=self.today)
+        min_iso = self.min_date.isoformat()
+        max_iso = self.max_date.isoformat()
+        for fname in ('from_date', 'to_date'):
+            self.fields[fname].required = True
+            self.fields[fname].widget.attrs.update({
+                'min': min_iso,
+                'max': max_iso,
+                'data-min-date': min_iso,
+                'data-max-date': max_iso,
+            })
+
     def clean(self):
         cleaned_data = super().clean()
         from_date = cleaned_data.get('from_date')
@@ -75,10 +92,38 @@ class LeaveApplicationForm(forms.ModelForm):
         leave_type = cleaned_data.get('leave_type')
         half_day_session = cleaned_data.get('half_day_session')
 
-        # 1. Date Range Validation
+        min_d, max_d = self.min_date, self.max_date
+        min_str = min_d.strftime('%d-%m-%Y')
+        max_str = max_d.strftime('%d-%m-%Y')
+
+        # 1. Strict Backend Date Window & Ordering Validation
+        if from_date:
+            if from_date < min_d:
+                self.add_error(
+                    'from_date',
+                    f'Backdated or past dates are not allowed. Start Date must be on or after {min_str}.',
+                )
+            elif from_date > max_d:
+                self.add_error(
+                    'from_date',
+                    f'Start Date cannot exceed {max_str} (the last day of next month).',
+                )
+
+        if to_date:
+            if to_date < min_d:
+                self.add_error(
+                    'to_date',
+                    f'Backdated or past dates are not allowed. End Date must be on or after {min_str}.',
+                )
+            elif to_date > max_d:
+                self.add_error(
+                    'to_date',
+                    f'End Date cannot exceed {max_str} (the last day of next month).',
+                )
+
         if from_date and to_date:
             if to_date < from_date:
-                self.add_error('to_date', 'To Date cannot be earlier than From Date.')
+                self.add_error('to_date', 'End Date cannot be earlier than Start Date.')
 
             if leave_type == LeaveApplication.LeaveType.HALF_DAY:
                 if from_date != to_date:

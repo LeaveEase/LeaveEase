@@ -1,231 +1,61 @@
 {% extends "calendar_management/base_calendar.html" %}
 
-{% block title %}Academic Calendar – LeaveEase{% endblock %}
-{% block page_title %}Academic Calendar Management{% endblock %}
+{% block title %}ASM Institution Academic Calendar – LeaveEase{% endblock %}
+{% block page_title %}ASM Institution Academic Calendar{% endblock %}
 
 {% block content %}
-<!-- Metric Cards -->
-<div class="stats-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
-    <div class="card stat-card" style="border-left: 4px solid var(--color-primary);">
-        <span class="stat-card__label">Calendar Entries</span>
-        <span class="stat-card__value" style="color: var(--color-primary);">{{ total_entries }}</span>
-        <small style="color: var(--color-gray-500); display: block; margin-top: 4px;">Institutional milestones</small>
-    </div>
+{% include "calendar_management/_monthly_calendar.html" %}
 
-    <div class="card stat-card" style="border-left: 4px solid var(--color-success);">
-        <span class="stat-card__label">Teaching Days</span>
-        <span class="stat-card__value" style="color: var(--color-success);">{{ teaching_days_count }}</span>
-        <small style="color: var(--color-gray-500); display: block; margin-top: 4px;">Active instruction dates</small>
-    </div>
-
-    <div class="card stat-card" style="border-left: 4px solid #f9ab00;">
-        <span class="stat-card__label">Official Holidays</span>
-        <span class="stat-card__value" style="color: #f9ab00;">{{ holidays_count }}</span>
-        <small style="color: var(--color-gray-500); display: block; margin-top: 4px;">Institutional holidays</small>
-    </div>
-
-    <div class="card stat-card" style="border-left: 4px solid var(--color-danger);">
-        <span class="stat-card__label">Examination Milestones</span>
-        <span class="stat-card__value" style="color: var(--color-danger);">{{ exams_count }}</span>
-        <small style="color: var(--color-gray-500); display: block; margin-top: 4px;">Exam periods scheduled</small>
-    </div>
-</div>
-
-<div style="display: grid; grid-template-columns: 2fr 1fr; gap: 24px; margin-bottom: 24px;">
-
-    <!-- Left Column: Academic Calendar Schedule Roster -->
+{% if is_hod_manager %}
+    {% with manage_post_url='calendar_management:overview' edit_url_name='calendar_management:edit_holiday' delete_url_name='calendar_management:delete_date' %}
+        {% include "calendar_management/_manage_holidays.html" %}
+    {% endwith %}
+{% else %}
+    <!-- Read-Only Declared Holidays Summary for Students, Mentors & Class Teachers -->
     <div class="card">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
             <div>
-                <h2 style="font-size: 1.25rem; font-weight: 700; margin: 0 0 4px 0;">
-                    Academic Calendar Schedule
-                </h2>
-                <p style="color: var(--color-gray-500); font-size: 0.85rem; margin: 0;">
-                    Scheduled dates, day types, holiday details, and teaching day specifications.
+                <h3 class="card__title" style="margin: 0 0 2px 0;">Official Institutional Holidays ({{ total_holidays_count }})</h3>
+                <p style="font-size: 0.84rem; color: var(--color-gray-500); margin: 0;">
+                    All normal working dates are Teaching Days automatically. Holidays listed below are declared by HOD.
                 </p>
             </div>
+            <a href="{% url 'calendar_management:holidays' %}" class="btn btn--outline btn--sm">View Full Holiday List &rarr;</a>
         </div>
-
-        <!-- Filter Form -->
-        <form method="get" action="" style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 16px;">
-            <div style="flex: 1; min-width: 180px;">
-                <input type="text" name="q" value="{{ search_query }}" placeholder="Search title, holiday, description..." class="form-input">
-            </div>
-            <div style="width: 180px;">
-                <select name="day_type" class="form-select">
-                    <option value="">All Day Types</option>
-                    <option value="TEACHING_DAY" {% if day_type_filter == 'TEACHING_DAY' %}selected{% endif %}>Teaching Day</option>
-                    <option value="HOLIDAY" {% if day_type_filter == 'HOLIDAY' %}selected{% endif %}>Holiday</option>
-                    <option value="EXAM" {% if day_type_filter == 'EXAM' %}selected{% endif %}>Examination</option>
-                    <option value="COLLEGE_EVENT" {% if day_type_filter == 'COLLEGE_EVENT' %}selected{% endif %}>College Event</option>
-                    <option value="VACATION" {% if day_type_filter == 'VACATION' %}selected{% endif %}>Vacation</option>
-                </select>
-            </div>
-            <button type="submit" class="btn btn--primary">Filter</button>
-            {% if search_query or day_type_filter %}
-                <a href="{% url 'calendar_management:overview' %}" class="btn btn--outline">Clear</a>
-            {% endif %}
-        </form>
-
-        {% if events %}
+        {% if holidays_page and holidays_page.object_list %}
         <div class="table-responsive">
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Date</th>
-                        <th>Day Type</th>
+                        <th>Date (DD-MM-YYYY)</th>
+                        <th>Day</th>
+                        <th>Holiday Name</th>
                         <th>Description</th>
-                        <th>Holiday Information</th>
-                        <th>Teaching Day Info</th>
-                        <th>Maintained By</th>
-                        {% if request.user.is_hod %}
-                            <th>Action</th>
-                        {% endif %}
+                        <th>Scope</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for ev in events %}
+                    {% for h in holidays_page %}
                     <tr>
+                        <td><strong>{{ h.calendar_date|default:h.start_date|date:"d-m-Y" }}</strong></td>
+                        <td>{{ h.calendar_date|default:h.start_date|date:"l" }}</td>
+                        <td><strong style="color: #92400e;">{{ h.holiday_info|default:h.title }}</strong></td>
+                        <td>{{ h.description|default:"Institutional Holiday" }}</td>
                         <td>
-                            <strong>{{ ev.calendar_date|default:ev.start_date|date:"d M Y" }}</strong>
-                            {% if ev.end_date and ev.end_date != ev.start_date %}
-                                <br><small style="color: var(--color-gray-500);">to {{ ev.end_date|date:"d M Y" }}</small>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if ev.day_type == 'HOLIDAY' or ev.is_holiday %}
-                                <span class="badge badge--success">Holiday</span>
-                            {% elif ev.day_type == 'TEACHING_DAY' or ev.is_teaching_day %}
-                                <span class="badge badge--primary">Teaching Day</span>
-                            {% elif ev.day_type == 'EXAM' %}
-                                <span class="badge badge--rejected">Exam</span>
+                            {% if h.department %}
+                                <span class="badge badge--info">{{ h.department.code }}</span>
                             {% else %}
-                                <span class="badge badge--info">{{ ev.get_day_type_display }}</span>
+                                <span class="badge badge--success">College-Wide</span>
                             {% endif %}
                         </td>
-                        <td>
-                            <strong>{{ ev.title }}</strong>
-                            {% if ev.description %}
-                                <p style="font-size: 0.8rem; color: var(--color-gray-500); margin: 2px 0 0 0;">{{ ev.description }}</p>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if ev.is_holiday %}
-                                <span style="color: #0d9e5f; font-weight: 600; font-size: 0.85rem;">
-                                    &#127881; {{ ev.holiday_info|default:"Official Holiday" }}
-                                </span>
-                            {% else %}
-                                <span style="color: var(--color-gray-500); font-size: 0.85rem;">None</span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if ev.is_teaching_day %}
-                                <span style="color: var(--color-primary); font-weight: 600; font-size: 0.85rem;">
-                                    &#10003; {{ ev.teaching_day_info|default:"Teaching Scheduled" }}
-                                </span>
-                            {% else %}
-                                <span style="color: var(--color-gray-500); font-size: 0.85rem;">Non-Teaching</span>
-                            {% endif %}
-                        </td>
-                        <td><small>{{ ev.maintained_by.get_full_name|default:ev.maintained_by.username }}</small></td>
-                        {% if request.user.is_hod %}
-                        <td>
-                            <form method="post" action="{% url 'calendar_management:delete_date' ev.pk %}" style="display: inline;" onsubmit="return confirm('Delete this calendar date entry?');">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn--outline btn--sm" style="color: var(--color-danger); border-color: var(--color-danger);">
-                                    Delete
-                                </button>
-                            </form>
-                        </td>
-                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
         {% else %}
-        <div style="text-align: center; padding: 36px 16px; color: var(--color-gray-500);">
-            <p style="font-size: 1.1rem; margin-bottom: 6px;">No calendar entries found.</p>
-        </div>
+        <p style="color: var(--color-gray-500); margin: 0;">No holidays have been declared yet; all dates are Teaching Days.</p>
         {% endif %}
     </div>
-
-    <!-- Right Column: Add Calendar Date Form (HOD Authority) -->
-    <div class="card">
-        {% if request.user.is_hod %}
-            <h3 class="card__title" style="margin-bottom: 14px;">+ Declare Calendar Date</h3>
-
-            <form method="post" action="{% url 'calendar_management:overview' %}">
-                {% csrf_token %}
-
-                {% if form.non_field_errors %}
-                <div class="alert alert--danger" style="margin-bottom: 14px;">
-                    {% for error in form.non_field_errors %}
-                        {{ error }}
-                    {% endfor %}
-                </div>
-                {% endif %}
-
-                <div class="form-group">
-                    <label for="id_calendar_date">Calendar Date *</label>
-                    {{ form.calendar_date }}
-                    {% for error in form.calendar_date.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <div class="form-group">
-                    <label for="id_day_type">Day Type *</label>
-                    {{ form.day_type }}
-                    {% for error in form.day_type.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <div class="form-group">
-                    <label for="id_holiday_info">Holiday Information</label>
-                    {{ form.holiday_info }}
-                    {% for error in form.holiday_info.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <div class="form-group">
-                    <label for="id_teaching_day_info">Teaching Day Information</label>
-                    {{ form.teaching_day_info }}
-                    {% for error in form.teaching_day_info.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <div class="form-group">
-                    <label for="id_description">Description / Notes</label>
-                    {{ form.description }}
-                    {% for error in form.description.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <div class="form-group">
-                    <label for="id_department">Department (Optional)</label>
-                    {{ form.department }}
-                    {% for error in form.department.errors %}
-                        <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                    {% endfor %}
-                </div>
-
-                <button type="submit" class="btn btn--primary" style="width: 100%; padding: 12px; font-weight: 700;">
-                    &#10010; Save Calendar Date
-                </button>
-            </form>
-        {% else %}
-            <h3 class="card__title">Academic Calendar Policy</h3>
-            <p style="color: var(--color-gray-500); font-size: 0.9rem;">
-                The academic calendar, teaching day definitions, and institutional holiday schedules are officially maintained and published by the Head of Department (HOD).
-            </p>
-        {% endif %}
-    </div>
-
-</div>
+{% endif %}
 {% endblock %}
-

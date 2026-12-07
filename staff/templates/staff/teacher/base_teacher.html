@@ -13,9 +13,10 @@
 <li><a href="{% url 'staff:teacher_three_month_report' %}" class="{% if active_section == 'three_month_report' %}active{% endif %}">Three-Month Leave Report</a></li>
 
 <li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
-    Class Directory
+    Class Directory &amp; Calendar
 </li>
 <li><a href="{% url 'staff:teacher_students' %}" class="{% if active_section == 'students' %}active{% endif %}">Class Student Profiles</a></li>
+<li><a href="{% url 'calendar_management:overview' %}" class="{% if active_section == 'calendar_overview' %}active{% endif %}">Academic Calendar</a></li>
 
 <li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
     Dual Role Navigation

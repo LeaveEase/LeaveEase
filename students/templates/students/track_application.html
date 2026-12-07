@@ -208,13 +208,36 @@
         <div class="form-row">
             <div class="form-group">
                 <label>Commencement (From Date)</label>
-                <p>{{ application.from_date|date:"l, d F Y" }}</p>
+                <p>{{ application.from_date|date:"l, d-m-Y" }}</p>
             </div>
             <div class="form-group">
                 <label>Conclusion (To Date)</label>
-                <p>{{ application.to_date|date:"l, d F Y" }}</p>
+                <p>{{ application.to_date|date:"l, d-m-Y" }}</p>
             </div>
         </div>
+
+        {% if calendar_breakdown %}
+        <div class="leave-date-status-panel">
+            <div style="font-weight: 700; color: #0f2b4c; margin-bottom: 6px;">
+                ASM Academic Calendar Status: {{ calendar_breakdown.teaching_days_count }} Teaching Day(s), {{ calendar_breakdown.holiday_days_count }} Official Holiday(s)
+            </div>
+            {% if calendar_breakdown.has_holidays %}
+            <div style="background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; padding: 8px 10px; border-radius: 6px; margin-bottom: 8px; font-weight: 600;">
+                &#9888; Holiday Notice: Includes declared holiday(s):
+                {% for h in calendar_breakdown.holidays %}{{ h.date_display }} ({{ h.names_joined }}){% if not forloop.last %}, {% endif %}{% endfor %}.
+            </div>
+            {% endif %}
+            <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                {% for d in calendar_breakdown.days %}
+                    {% if d.is_holiday %}
+                        <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #f59e0b;">{{ d.date_display }} &bull; HOLIDAY</span>
+                    {% else %}
+                        <span class="badge badge--success">{{ d.date_display }} &bull; TEACHING DAY</span>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
 
         <div class="form-group">
             <label>Reason for Leave</label>

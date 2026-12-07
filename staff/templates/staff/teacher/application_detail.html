@@ -114,13 +114,15 @@
             <div class="form-row">
                 <div class="form-group">
                     <label>From Date</label>
-                    <p style="font-weight: 600;">{{ application.from_date|date:"l, d F Y" }}</p>
+                    <p style="font-weight: 600;">{{ application.from_date|date:"l, d-m-Y" }}</p>
                 </div>
                 <div class="form-group">
                     <label>To Date</label>
-                    <p style="font-weight: 600;">{{ application.to_date|date:"l, d F Y" }}</p>
+                    <p style="font-weight: 600;">{{ application.to_date|date:"l, d-m-Y" }}</p>
                 </div>
             </div>
+
+            {% include "staff/leave_records/_calendar_date_status.html" %}
 
             <div class="form-group">
                 <label>Reason for Leave Request</label>

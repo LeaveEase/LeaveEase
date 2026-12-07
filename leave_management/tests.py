@@ -855,10 +855,11 @@ class DocumentSecurityTestCase(TestCase):
 
     def test_reject_path_traversal(self):
         from django.utils.datastructures import MultiValueDict
+        today = datetime.date.today()
         form_data = {
             'leave_type': LeaveApplication.LeaveType.FULL_DAY,
-            'from_date': '2026-11-20',
-            'to_date': '2026-11-21',
+            'from_date': today.isoformat(),
+            'to_date': (today + datetime.timedelta(days=1)).isoformat(),
             'reason': 'Medical leave',
         }
         f = SimpleUploadedFile('test.pdf', b'%PDF-1.4 valid content', content_type='application/pdf')
@@ -869,10 +870,11 @@ class DocumentSecurityTestCase(TestCase):
         self.assertIn('illegal path traversal', str(form.errors))
 
     def test_reject_double_extension(self):
+        today = datetime.date.today()
         form_data = {
             'leave_type': LeaveApplication.LeaveType.FULL_DAY,
-            'from_date': '2026-11-20',
-            'to_date': '2026-11-21',
+            'from_date': today.isoformat(),
+            'to_date': (today + datetime.timedelta(days=1)).isoformat(),
             'reason': 'Medical leave',
         }
         file_data = {
@@ -885,10 +887,11 @@ class DocumentSecurityTestCase(TestCase):
         self.assertIn('suspicious multiple extensions', str(form.errors))
 
     def test_reject_malicious_script_content(self):
+        today = datetime.date.today()
         form_data = {
             'leave_type': LeaveApplication.LeaveType.FULL_DAY,
-            'from_date': '2026-11-20',
-            'to_date': '2026-11-21',
+            'from_date': today.isoformat(),
+            'to_date': (today + datetime.timedelta(days=1)).isoformat(),
             'reason': 'Medical leave',
         }
         file_data = {
@@ -901,10 +904,11 @@ class DocumentSecurityTestCase(TestCase):
         self.assertIn('potentially dangerous executable code', str(form.errors))
 
     def test_reject_empty_file(self):
+        today = datetime.date.today()
         form_data = {
             'leave_type': LeaveApplication.LeaveType.FULL_DAY,
-            'from_date': '2026-11-20',
-            'to_date': '2026-11-21',
+            'from_date': today.isoformat(),
+            'to_date': (today + datetime.timedelta(days=1)).isoformat(),
             'reason': 'Medical leave',
         }
         file_data = {

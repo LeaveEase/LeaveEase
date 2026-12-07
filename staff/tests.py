@@ -1217,28 +1217,41 @@ class HODDashboardTests(TestCase):
     # --- 9. Academic Calendar Management ---
 
     def test_hod_academic_calendar_crud(self):
-        """HOD can publish and delete academic calendar events."""
+        """HOD can publish, edit, and delete institutional holidays."""
         self.client.login(username='hod_user', password='Password@123')
 
-        # Publish new milestone
+        # Publish new holiday
         today = datetime.date.today()
+        hol_date = (today + datetime.timedelta(days=15)).strftime('%Y-%m-%d')
         post_response = self.client.post('/staff/hod/calendar/', {
-            'title': 'Mid-Semester Examinations',
-            'event_type': 'EXAM',
+            'holiday_date': hol_date,
+            'holiday_name': 'Annual Sports Holiday',
+            'scope': 'DEPARTMENT',
             'department': self.dept.pk,
-            'start_date': (today + datetime.timedelta(days=15)).strftime('%Y-%m-%d'),
-            'end_date': (today + datetime.timedelta(days=20)).strftime('%Y-%m-%d'),
-            'description': 'Units 1-3 evaluation.',
+            'description': 'Annual athletic meet.',
         }, follow=True)
 
         self.assertContains(post_response, 'published successfully')
-        event = AcademicCalendar.objects.filter(title='Mid-Semester Examinations').first()
+        event = AcademicCalendar.objects.filter(holiday_info='Annual Sports Holiday').first()
         self.assertIsNotNone(event)
         self.assertEqual(event.maintained_by, self.hod_user)
+        self.assertTrue(event.is_holiday)
 
-        # Delete milestone
+        # Edit holiday
+        edit_response = self.client.post(f'/staff/hod/calendar/{event.pk}/edit/', {
+            'holiday_date': hol_date,
+            'holiday_name': 'Annual Sports Holiday (Revised)',
+            'scope': 'COLLEGE',
+            'description': 'College-wide sports day.',
+        }, follow=True)
+        self.assertContains(edit_response, 'updated successfully')
+        event.refresh_from_db()
+        self.assertEqual(event.holiday_info, 'Annual Sports Holiday (Revised)')
+        self.assertIsNone(event.department)
+
+        # Delete holiday -> reverts date to Teaching Day
         del_response = self.client.post(f'/staff/hod/calendar/{event.pk}/delete/', follow=True)
-        self.assertContains(del_response, 'deleted from academic calendar')
+        self.assertContains(del_response, 'Teaching Day')
         self.assertFalse(AcademicCalendar.objects.filter(pk=event.pk).exists())
 
     # --- 10. Retired Attendance Routes ---

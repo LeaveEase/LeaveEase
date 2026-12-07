@@ -129,39 +129,7 @@ class HODReviewForm(forms.Form):
         return cleaned_data
 
 
-class AcademicCalendarForm(forms.ModelForm):
-    """
-    Form for HOD to create and update institutional calendar milestones and events.
-    """
-
-    class Meta:
-        model = AcademicCalendar
-        fields = ['title', 'event_type', 'department', 'start_date', 'end_date', 'description']
-        widgets = {
-            'title': forms.TextInput(attrs={
-                'class': 'form-input',
-                'placeholder': 'e.g. Mid-Term Examinations, Deepavali Break, Sports Day',
-            }),
-            'event_type': forms.Select(attrs={'class': 'form-select'}),
-            'department': forms.Select(attrs={'class': 'form-select'}),
-            'start_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-input'}),
-            'end_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-input'}),
-            'description': forms.Textarea(attrs={
-                'rows': 3,
-                'class': 'form-textarea',
-                'placeholder': 'Optional details, affected batches, or examination scope...',
-            }),
-        }
-
-    def clean(self):
-        cleaned_data = super().clean()
-        start_date = cleaned_data.get('start_date')
-        end_date = cleaned_data.get('end_date')
-
-        if start_date and end_date and end_date < start_date:
-            self.add_error('end_date', 'End Date cannot be earlier than Start Date.')
-
-        return cleaned_data
+from calendar_management.forms import HolidayForm as AcademicCalendarForm
 
 
 # ---------------------------------------------------------------------------

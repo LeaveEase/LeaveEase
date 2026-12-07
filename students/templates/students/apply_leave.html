@@ -97,18 +97,34 @@
                 </div>
             </div>
 
+            <div class="leave-calendar-notice">
+                <strong>Allowed Leave Application Period (DD-MM-YYYY):</strong>
+                You can apply for leave from today (<strong>{{ min_date_display }}</strong>) until the last day of next month (<strong>{{ max_date_display }}</strong>).
+                Previous dates and dates outside this period are not allowed.
+                <div style="margin-top: 6px;">
+                    <a href="{% url 'calendar_management:overview' %}" target="_blank" style="font-weight: 600; color: #1d4ed8; text-decoration: underline;">
+                        View ASM Institution Academic Calendar &rarr;
+                    </a>
+                </div>
+            </div>
+
             <div class="form-row">
                 <div class="form-group">
-                    <label for="id_from_date">From Date *</label>
+                    <label for="id_from_date">From Date * <small style="color: var(--color-gray-500);">(DD-MM-YYYY)</small></label>
                     {{ form.from_date }}
+                    <small id="fromDateFormatted" style="color: var(--color-gray-500); font-size: 0.78rem; display: block; margin-top: 3px;"></small>
                     {% for error in form.from_date.errors %}<ul class="errorlist"><li>{{ error }}</li></ul>{% endfor %}
                 </div>
                 <div class="form-group">
-                    <label for="id_to_date">To Date *</label>
+                    <label for="id_to_date">To Date * <small style="color: var(--color-gray-500);">(DD-MM-YYYY)</small></label>
                     {{ form.to_date }}
+                    <small id="toDateFormatted" style="color: var(--color-gray-500); font-size: 0.78rem; display: block; margin-top: 3px;"></small>
                     {% for error in form.to_date.errors %}<ul class="errorlist"><li>{{ error }}</li></ul>{% endfor %}
                 </div>
             </div>
+
+            <div id="leaveDateCalendarStatus" class="leave-date-status-panel" style="display: none;"></div>
+            <div id="leaveDateClientError" class="alert alert--danger" style="display: none; margin-bottom: 14px;"></div>
 
             <div class="form-group">
                 <label for="id_reason">Detailed Reason for Leave *</label>
@@ -134,13 +150,144 @@
                 </p>
             </div>
 
-            <button type="submit" class="btn btn--primary btn--block">
+            <button type="submit" class="btn btn--primary btn--block" id="submitLeaveBtn">
                 Submit Leave Application
             </button>
         </form>
     </div>
 
 </div>
+<script>
+(function () {
+    var form = document.querySelector('form[enctype="multipart/form-data"]');
+    var leaveTypeEl = document.getElementById('id_leave_type');
+    var fromEl = document.getElementById('id_from_date');
+    var toEl = document.getElementById('id_to_date');
+    var fromFmtEl = document.getElementById('fromDateFormatted');
+    var toFmtEl = document.getElementById('toDateFormatted');
+    var statusPanel = document.getElementById('leaveDateCalendarStatus');
+    var clientErrEl = document.getElementById('leaveDateClientError');
+    if (!fromEl || !toEl) return;
+
+    var minDate = '{{ min_date_iso }}';
+    var maxDate = '{{ max_date_iso }}';
+    var checkUrl = "{% url 'calendar_management:api_check_dates' %}";
+
+    function formatDDMMYYYY(iso) {
+        if (!iso || iso.indexOf('-') === -1) return '';
+        var p = iso.split('-');
+        if (p.length !== 3) return iso;
+        return p[2] + '-' + p[1] + '-' + p[0];
+    }
+
+    function showClientError(msg) {
+        if (!clientErrEl) return;
+        if (msg) {
+            clientErrEl.textContent = msg;
+            clientErrEl.style.display = 'block';
+        } else {
+            clientErrEl.textContent = '';
+            clientErrEl.style.display = 'none';
+        }
+    }
+
+    function syncHalfDayAndBounds() {
+        fromEl.min = minDate;
+        fromEl.max = maxDate;
+        toEl.min = (fromEl.value && fromEl.value >= minDate) ? fromEl.value : minDate;
+        toEl.max = maxDate;
+
+        if (leaveTypeEl && leaveTypeEl.value === 'HALF_DAY' && fromEl.value) {
+            toEl.value = fromEl.value;
+        }
+        if (fromFmtEl) {
+            fromFmtEl.textContent = fromEl.value ? ('Selected: ' + formatDDMMYYYY(fromEl.value)) : '';
+        }
+        if (toFmtEl) {
+            toFmtEl.textContent = toEl.value ? ('Selected: ' + formatDDMMYYYY(toEl.value)) : '';
+        }
+    }
+
+    function inspectCalendarDates() {
+        syncHalfDayAndBounds();
+        var f = fromEl.value;
+        var t = toEl.value || f;
+        if (!f) {
+            showClientError('');
+            if (statusPanel) statusPanel.style.display = 'none';
+            return;
+        }
+        if (f < minDate || f > maxDate) {
+            showClientError('Start Date must be between ' + formatDDMMYYYY(minDate) + ' and ' + formatDDMMYYYY(maxDate) + '.');
+            if (statusPanel) statusPanel.style.display = 'none';
+            return;
+        }
+        if (t < minDate || t > maxDate) {
+            showClientError('End Date must be between ' + formatDDMMYYYY(minDate) + ' and ' + formatDDMMYYYY(maxDate) + '.');
+            if (statusPanel) statusPanel.style.display = 'none';
+            return;
+        }
+        if (t < f) {
+            showClientError('End Date cannot be earlier than Start Date.');
+            if (statusPanel) statusPanel.style.display = 'none';
+            return;
+        }
+        showClientError('');
+
+        if (!statusPanel) return;
+        fetch(checkUrl + '?from_date=' + encodeURIComponent(f) + '&to_date=' + encodeURIComponent(t), {
+            credentials: 'same-origin'
+        })
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) {
+            if (!data || !data.ok) return;
+            var html = '<div style="font-weight:700; color:#0f2b4c; margin-bottom:6px;">ASM Academic Calendar Check (' + data.teaching_days_count + ' Teaching Day(s), ' + data.holiday_days_count + ' Holiday(s))</div>';
+            if (data.has_holidays) {
+                var hList = data.holidays.map(function (h) {
+                    return h.date_display + ' (' + h.names_joined + ')';
+                }).join('; ');
+                html += '<div style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-weight:600;">&#9888; Holiday Warning: Selected dates include declared holiday(s): ' + hList + '.</div>';
+            }
+            html += '<div style="display:flex; flex-wrap:wrap; gap:6px;">';
+            (data.days || []).slice(0, 14).forEach(function (d) {
+                if (d.is_holiday) {
+                    html += '<span class="badge" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b;">' + d.date_display + ' &bull; HOLIDAY (' + d.holiday_names.join(', ') + ')</span>';
+                } else {
+                    html += '<span class="badge badge--success">' + d.date_display + ' &bull; TEACHING DAY</span>';
+                }
+            });
+            if ((data.days || []).length > 14) {
+                html += '<span class="badge badge--info">+ ' + (data.days.length - 14) + ' more day(s)</span>';
+            }
+            html += '</div>';
+            statusPanel.innerHTML = html;
+            statusPanel.style.display = 'block';
+        })
+        .catch(function () {});
+    }
+
+    fromEl.addEventListener('change', inspectCalendarDates);
+    toEl.addEventListener('change', inspectCalendarDates);
+    if (leaveTypeEl) {
+        leaveTypeEl.addEventListener('change', inspectCalendarDates);
+    }
+    if (form) {
+        form.addEventListener('submit', function (e) {
+            syncHalfDayAndBounds();
+            var f = fromEl.value;
+            var t = toEl.value;
+            if (!f || !t || f < minDate || f > maxDate || t < minDate || t > maxDate || t < f) {
+                e.preventDefault();
+                inspectCalendarDates();
+            }
+        });
+    }
+    syncHalfDayAndBounds();
+    if (fromEl.value && toEl.value) {
+        inspectCalendarDates();
+    }
+})();
+</script>
 {% endwith %}
 {% endblock %}
 

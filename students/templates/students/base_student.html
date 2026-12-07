@@ -7,6 +7,7 @@
 <li><a href="{% url 'students:pending_applications' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Applications</a></li>
 <li><a href="{% url 'students:approved_applications' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Applications</a></li>
 <li><a href="{% url 'students:rejected_applications' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Applications</a></li>
+<li><a href="{% url 'calendar_management:overview' %}" class="{% if active_section == 'calendar_overview' %}active{% endif %}">Academic Calendar</a></li>
 <li><a href="{% url 'students:profile' %}" class="{% if active_section == 'profile' %}active{% endif %}">My Profile</a></li>
 {% endblock %}
 

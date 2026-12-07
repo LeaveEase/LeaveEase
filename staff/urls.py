@@ -58,6 +58,7 @@ urlpatterns = [
     path('hod/staff/create/', views.hod_create_staff, name='hod_create_staff'),
     path('hod/staff/assign/', views.hod_assign_staff, name='hod_assign_staff'),
     path('hod/calendar/', views.hod_calendar, name='hod_calendar'),
+    path('hod/calendar/<int:pk>/edit/', views.hod_calendar_edit, name='hod_calendar_edit'),
     path('hod/calendar/<int:pk>/delete/', views.hod_calendar_delete, name='hod_calendar_delete'),
     path('hod/reports/', views.hod_reports, name='hod_reports'),
     path('hod/reports/monthly/', views.hod_monthly_report, name='hod_monthly_report'),

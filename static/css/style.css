@@ -1797,5 +1797,203 @@ table tr:hover {
     }
 }
 
+/* =========================================================================
+   ASM Institution Academic Calendar (Monday-Sunday Monthly Grid)
+   ========================================================================= */
+
+.asm-cal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.asm-cal-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.asm-cal-legend {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 14px;
+    background: var(--color-gray-50);
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--border-radius);
+    margin-bottom: 16px;
+    font-size: 0.82rem;
+}
+
+.asm-cal-legend__item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--color-gray-700);
+}
+
+.asm-cal-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    display: inline-block;
+}
+
+.asm-cal-dot--teaching {
+    background: #dcfce7;
+    border: 1px solid #16a34a;
+}
+
+.asm-cal-dot--holiday {
+    background: #fef3c7;
+    border: 1px solid #d97706;
+}
+
+.asm-cal-dot--today {
+    background: #dbeafe;
+    border: 2px solid #1d4ed8;
+}
+
+.asm-cal-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.asm-cal-grid {
+    width: 100%;
+    min-width: 680px;
+    border-collapse: separate;
+    border-spacing: 6px;
+    table-layout: fixed;
+}
+
+.asm-cal-grid th {
+    background: #0f2b4c;
+    color: #ffffff;
+    text-align: center;
+    padding: 10px 6px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: 6px;
+}
+
+.asm-cal-cell {
+    vertical-align: top;
+    height: 104px;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--color-gray-200);
+    background: #ffffff;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.asm-cal-cell--out {
+    background: var(--color-gray-50);
+    opacity: 0.55;
+}
+
+.asm-cal-cell--teaching {
+    background: #f8fdf9;
+    border-color: #bbf7d0;
+}
+
+.asm-cal-cell--holiday {
+    background: #fffbeb;
+    border: 1.5px solid #f59e0b;
+}
+
+.asm-cal-cell--today {
+    box-shadow: inset 0 0 0 2px #1d4ed8;
+    background: #eff6ff;
+}
+
+.asm-cal-cell__top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 6px;
+}
+
+.asm-cal-cell__num {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: #0f2b4c;
+}
+
+.asm-cal-today-tag {
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #1d4ed8;
+    color: #ffffff;
+}
+
+.asm-cal-status-pill {
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    letter-spacing: 0.03em;
+}
+
+.asm-cal-status-pill--teaching {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.asm-cal-status-pill--holiday {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.asm-cal-holiday-name {
+    margin-top: 5px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #92400e;
+    line-height: 1.25;
+    word-break: break-word;
+}
+
+.asm-cal-holiday-scope {
+    font-size: 0.68rem;
+    color: #b45309;
+    display: block;
+    margin-top: 2px;
+}
+
+.leave-calendar-notice {
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #1e3a8a;
+    border-radius: var(--border-radius);
+    padding: 11px 14px;
+    font-size: 0.84rem;
+    margin-bottom: 14px;
+}
+
+.leave-date-status-panel {
+    border: 1px solid var(--color-gray-200);
+    background: var(--color-gray-50);
+    border-radius: var(--border-radius);
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    font-size: 0.85rem;
+}
+
+
 
 

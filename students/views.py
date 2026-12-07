@@ -29,6 +29,7 @@ from django.utils.text import get_valid_filename
 from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
 from accounts.models import User
+from calendar_management.services import get_allowed_leave_date_bounds, inspect_date_range_calendar
 from leave_management.forms import LeaveApplicationForm
 from leave_management.models import LeaveApplication, LeaveDocument, Approval
 from staff.models import MentoringRecord
@@ -127,8 +128,15 @@ def apply_leave(request):
         )
 
     form = LeaveApplicationForm(request.POST or None, request.FILES or None)
+    min_date, max_date = form.min_date, form.max_date
+    calendar_preview = None
 
     if request.method == 'POST' and form.is_valid():
+        cal_info = inspect_date_range_calendar(
+            form.cleaned_data['from_date'],
+            form.cleaned_data['to_date'],
+            department=profile.department,
+        )
         with transaction.atomic():
             leave = form.save(commit=False)
             leave.student = profile
@@ -148,15 +156,37 @@ def apply_leave(request):
                     file_size=f.size,
                 )
 
+        if cal_info['has_holidays']:
+            holiday_list = ', '.join(f"{h['date_display']} ({h['names_joined']})" for h in cal_info['holidays'])
+            messages.warning(
+                request,
+                f'Academic Calendar Notice: Your leave range includes official holiday date(s): {holiday_list}. '
+                f'Remaining Teaching Days: {cal_info["teaching_days_count"]}.'
+            )
+
         messages.success(
             request,
             f'Leave application #{leave.id} submitted successfully! Forwarded to your Mentor for Stage 1 review.'
         )
         return redirect('students:track_application', pk=leave.pk)
 
+    if form.is_bound and form.cleaned_data.get('from_date') and form.cleaned_data.get('to_date'):
+        if form.cleaned_data['to_date'] >= form.cleaned_data['from_date']:
+            calendar_preview = inspect_date_range_calendar(
+                form.cleaned_data['from_date'],
+                form.cleaned_data['to_date'],
+                department=profile.department,
+            )
+
     context = {
+        'active_section': 'apply',
         'form': form,
         'profile': profile,
+        'min_date_iso': min_date.isoformat(),
+        'max_date_iso': max_date.isoformat(),
+        'min_date_display': min_date.strftime('%d-%m-%Y'),
+        'max_date_display': max_date.strftime('%d-%m-%Y'),
+        'calendar_preview': calendar_preview,
     }
     return render(request, 'students/apply_leave.html', context)
 
@@ -291,6 +321,11 @@ def track_application(request, pk):
     mentor_approval = approvals.filter(level=Approval.Level.MENTOR).first()
     teacher_approval = approvals.filter(level=Approval.Level.CLASS_TEACHER).first()
     hod_approval = approvals.filter(level=Approval.Level.HOD).first()
+    calendar_breakdown = inspect_date_range_calendar(
+        application.from_date,
+        application.to_date,
+        department=profile.department,
+    )
 
     context = {
         'profile': profile,
@@ -300,6 +335,7 @@ def track_application(request, pk):
         'mentor_approval': mentor_approval,
         'teacher_approval': teacher_approval,
         'hod_approval': hod_approval,
+        'calendar_breakdown': calendar_breakdown,
     }
     return render(request, 'students/track_application.html', context)
 

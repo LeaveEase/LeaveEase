@@ -12,14 +12,12 @@
 {% endif %}
 
 <li style="margin-top: 10px; padding: 4px 16px; font-size: 0.75rem; text-transform: uppercase; color: var(--color-gray-500); font-weight: 700;">
-    Academic Calendar
+    ASM Academic Calendar
 </li>
-<li><a href="{% url 'calendar_management:overview' %}" class="{% if active_section == 'calendar_overview' %}active{% endif %}">Calendar Overview</a></li>
+<li><a href="{% url 'calendar_management:overview' %}" class="{% if active_section == 'calendar_overview' %}active{% endif %}">Monthly Calendar</a></li>
+<li><a href="{% url 'calendar_management:holidays' %}" class="{% if active_section == 'calendar_holidays' %}active{% endif %}">Official Holidays</a></li>
 {% if request.user.is_hod %}
-    <li><a href="{% url 'calendar_management:create_date' %}" class="{% if active_section == 'calendar_add' %}active{% endif %}">+ Add Calendar Date</a></li>
+    <li><a href="{% url 'staff:hod_calendar' %}" class="{% if active_section == 'calendar_add' %}active{% endif %}">Manage Holidays</a></li>
 {% endif %}
-<li><a href="{% url 'calendar_management:teaching_days' %}" class="{% if active_section == 'calendar_teaching_days' %}active{% endif %}">Teaching Days</a></li>
-<li><a href="{% url 'calendar_management:holidays' %}" class="{% if active_section == 'calendar_holidays' %}active{% endif %}">Holidays</a></li>
 <li><a href="{% url 'accounts:profile' %}">My Profile</a></li>
 {% endblock %}
-
