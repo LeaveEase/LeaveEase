@@ -1,75 +1,301 @@
-<!-- HOD-Exclusive Manage Holidays Section -->
-{% if is_hod_manager %}
-<div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 24px; align-items: start; margin-bottom: 24px;" id="manage-holidays">
-    <!-- Published Holidays List -->
+<!-- HOD-Exclusive Holiday Management Section -->
+{% if is_hod %}
+<div id="manage-holidays" style="display: flex; flex-direction: column; gap: 24px; margin-bottom: 28px;">
+    <!-- Top Row: Holiday Records + Add / Sunday Exception Forms -->
+    <div style="display: grid; grid-template-columns: 1.45fr 1fr; gap: 24px; align-items: start;">
+        <!-- Left Card: Holiday Management List -->
+        <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
+                <div>
+                    <h3 class="card__title" style="margin: 0 0 4px 0;">Holiday Management ({{ total_holidays_count }})</h3>
+                    <p style="font-size: 0.83rem; color: var(--color-gray-500); margin: 0;">
+                        Every Sunday and National Holiday is automatic. Only HOD-approved holidays appear on the official calendar.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Time Filter Tabs + Search -->
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;">
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}&amp;time_filter=upcoming#manage-holidays"
+                   class="asm-cal-filter-pill {% if time_filter == 'upcoming' %}asm-cal-filter-pill--active{% endif %}">Upcoming</a>
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}&amp;time_filter=past#manage-holidays"
+                   class="asm-cal-filter-pill {% if time_filter == 'past' %}asm-cal-filter-pill--active{% endif %}">Past</a>
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}&amp;time_filter=proposed#manage-holidays"
+                   class="asm-cal-filter-pill {% if time_filter == 'proposed' %}asm-cal-filter-pill--active{% endif %}">Proposed ({{ proposed_count }})</a>
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}&amp;time_filter=all#manage-holidays"
+                   class="asm-cal-filter-pill {% if time_filter == 'all' %}asm-cal-filter-pill--active{% endif %}">All</a>
+            </div>
+
+            <form method="get" action="" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; align-items: flex-end;">
+                <input type="hidden" name="year" value="{{ calendar_grid.year }}">
+                <input type="hidden" name="month" value="{{ calendar_grid.month }}">
+                <input type="hidden" name="view" value="{{ view_mode }}">
+                <input type="hidden" name="time_filter" value="{{ time_filter }}">
+                <input type="hidden" name="category" value="{{ category_filter }}">
+                <div style="flex: 1; min-width: 180px;">
+                    <input type="text" name="q" value="{{ search_query }}" placeholder="Search holiday name or notes..." class="form-input" style="width: 100%;">
+                </div>
+                <button type="submit" class="btn btn--primary btn--sm">Search</button>
+                {% if search_query %}
+                    <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;time_filter={{ time_filter }}&amp;category={{ category_filter }}#manage-holidays" class="btn btn--outline btn--sm">Clear</a>
+                {% endif %}
+            </form>
+
+            {% if holidays_page and holidays_page.object_list %}
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Holiday &amp; Category</th>
+                            <th>Scope &amp; Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for h in holidays_page %}
+                        <tr>
+                            <td>
+                                <strong>{{ h.calendar_date|default:h.start_date|date:"d-m-Y" }}</strong>
+                                <br><small style="color: var(--color-gray-500);">{{ h.calendar_date|default:h.start_date|date:"l" }}</small>
+                            </td>
+                            <td>
+                                <strong style="color: {% if h.department %}#5b21b6{% else %}#991b1b{% endif %};">{{ h.holiday_info|default:h.title }}</strong>
+                                <div><small style="color: var(--color-gray-500);">{{ h.get_holiday_category_display }}</small></div>
+                                {% if h.description %}
+                                    <p style="font-size: 0.77rem; color: var(--color-gray-500); margin: 3px 0 0 0;">{{ h.description }}</p>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if h.department %}
+                                    <span class="badge badge--info">{{ h.department.code }}</span>
+                                {% else %}
+                                    <span class="badge badge--success">College-Wide</span>
+                                {% endif %}
+                                <div style="margin-top: 4px;">
+                                    <small style="font-weight: 600; color: {% if h.approval_status == 'APPROVED' %}#166534{% else %}#b45309{% endif %};">
+                                        {{ h.get_approval_status_display }}
+                                    </small>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    {% if h.approval_status == 'PROPOSED' %}
+                                    <form method="post" action="{% url approve_url_name h.pk %}" style="display: inline;">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn--primary btn--sm">Approve</button>
+                                    </form>
+                                    {% endif %}
+                                    <a href="{% url edit_url_name h.pk %}" class="btn btn--outline btn--sm">Edit</a>
+                                    <form method="post" action="{% url delete_url_name h.pk %}" style="display: inline;" onsubmit="return confirm('Remove holiday &quot;{{ h.holiday_info|default:h.title|escapejs }}&quot; on {{ h.calendar_date|default:h.start_date|date:'d-m-Y' }}? That date will revert to Teaching Day.');">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn--outline btn--sm" style="color: var(--color-danger); border-color: var(--color-danger);">Delete</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if holidays_page.has_other_pages %}
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 8px;">
+                <small style="color: var(--color-gray-500);">Page {{ holidays_page.number }} of {{ holidays_page.paginator.num_pages }}</small>
+                <div style="display: flex; gap: 6px;">
+                    {% if holidays_page.has_previous %}
+                        <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;time_filter={{ time_filter }}&amp;category={{ category_filter }}&amp;page={{ holidays_page.previous_page_number }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}#manage-holidays" class="btn btn--outline btn--sm">&larr; Prev</a>
+                    {% endif %}
+                    {% if holidays_page.has_next %}
+                        <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;time_filter={{ time_filter }}&amp;category={{ category_filter }}&amp;page={{ holidays_page.next_page_number }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}#manage-holidays" class="btn btn--outline btn--sm">Next &rarr;</a>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% else %}
+            <div style="text-align: center; padding: 28px 14px; color: var(--color-gray-500);">
+                <p style="margin: 0 0 4px 0;">No holiday records match this view.</p>
+                <small>All unscheduled weekdays are automatically Teaching Days.</small>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Right Column: Add Holiday + Sunday Working Day Exception -->
+        <div style="display: flex; flex-direction: column; gap: 20px;">
+            {% if holiday_form %}
+            <div class="card">
+                <h3 class="card__title" style="margin: 0 0 6px 0;">Declare New Holiday</h3>
+                <p style="font-size: 0.82rem; color: var(--color-gray-500); margin: 0 0 14px 0;">
+                    Approved immediately on publication by HOD.
+                </p>
+
+                <form method="post" action="{% url manage_post_url %}">
+                    {% csrf_token %}
+                    {% if holiday_form.non_field_errors %}
+                    <div class="alert alert--danger" style="margin-bottom: 12px;">
+                        {% for err in holiday_form.non_field_errors %}<div>{{ err }}</div>{% endfor %}
+                    </div>
+                    {% endif %}
+
+                    <div class="form-group">
+                        <label for="{{ holiday_form.holiday_date.id_for_label }}">Holiday Date *</label>
+                        {{ holiday_form.holiday_date }}
+                        {% for err in holiday_form.holiday_date.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="{{ holiday_form.holiday_name.id_for_label }}">Holiday Name *</label>
+                        {{ holiday_form.holiday_name }}
+                        {% for err in holiday_form.holiday_name.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="{{ holiday_form.holiday_category.id_for_label }}">Category *</label>
+                        {{ holiday_form.holiday_category }}
+                        {% for err in holiday_form.holiday_category.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="{{ holiday_form.scope.id_for_label }}">Applicable Scope *</label>
+                        {{ holiday_form.scope }}
+                        {% for err in holiday_form.scope.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <div class="form-group" id="manageHolidayDeptGroup">
+                        <label for="{{ holiday_form.department.id_for_label }}">Department (if Department-specific)</label>
+                        {{ holiday_form.department }}
+                        {% for err in holiday_form.department.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="{{ holiday_form.description.id_for_label }}">Description / Remarks</label>
+                        {{ holiday_form.description }}
+                        {% for err in holiday_form.description.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+
+                    <button type="submit" class="btn btn--primary" style="width: 100%; padding: 11px; font-weight: 700;">
+                        Save &amp; Publish Holiday
+                    </button>
+                </form>
+            </div>
+            {% endif %}
+
+            {% if sunday_form %}
+            <div class="card">
+                <h3 class="card__title" style="margin: 0 0 6px 0;">Exceptional Sunday Working Day</h3>
+                <p style="font-size: 0.81rem; color: var(--color-gray-500); margin: 0 0 12px 0;">
+                    Authorize a specific Sunday as a working day with mandatory reason &amp; audit trail.
+                </p>
+                <form method="post" action="{% url sunday_working_url_name %}">
+                    {% csrf_token %}
+                    {% if sunday_form.non_field_errors %}
+                    <div class="alert alert--danger" style="margin-bottom: 12px;">
+                        {% for err in sunday_form.non_field_errors %}<div>{{ err }}</div>{% endfor %}
+                    </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <label for="{{ sunday_form.working_date.id_for_label }}">Sunday Date *</label>
+                        {{ sunday_form.working_date }}
+                        {% for err in sunday_form.working_date.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+                    <div class="form-group">
+                        <label for="{{ sunday_form.reason.id_for_label }}">Reason for Working Sunday *</label>
+                        {{ sunday_form.reason }}
+                        {% for err in sunday_form.reason.errors %}<small style="color: var(--color-danger);">{{ err }}</small>{% endfor %}
+                    </div>
+                    {% if sunday_form.department %}
+                    <div class="form-group">
+                        <label for="{{ sunday_form.department.id_for_label }}">Department (Optional)</label>
+                        {{ sunday_form.department }}
+                    </div>
+                    {% endif %}
+                    <button type="submit" class="btn btn--outline" style="width: 100%; font-weight: 600;">
+                        Authorize Sunday Working Day
+                    </button>
+                </form>
+
+                {% if sunday_overrides %}
+                <div style="margin-top: 14px; border-top: 1px solid var(--color-gray-200); padding-top: 12px;">
+                    <strong style="font-size: 0.8rem; color: #0f766e;">Active Sunday Exceptions</strong>
+                    <ul style="margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px;">
+                        {% for ov in sunday_overrides %}
+                        <li style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.8rem; background: #f0fdfa; padding: 8px 10px; border-radius: 6px;">
+                            <div>
+                                <strong>{{ ov.calendar_date|date:"d-m-Y" }}</strong>
+                                <div style="color: var(--color-gray-600);">{{ ov.description|truncatewords:10 }}</div>
+                            </div>
+                            <form method="post" action="{% url delete_url_name ov.pk %}" onsubmit="return confirm('Revert {{ ov.calendar_date|date:'d-m-Y' }} back to Weekly Sunday Holiday?');">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn--outline btn--sm">Revert</button>
+                            </form>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Indian Festival Proposals Loader & Approval Queue -->
     <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
             <div>
-                <h3 class="card__title" style="margin: 0 0 4px 0;">Manage Holidays ({{ total_holidays_count }})</h3>
-                <p style="font-size: 0.83rem; color: var(--color-gray-500); margin: 0;">
-                    All non-holiday dates are automatically Teaching Days. Removing a holiday restores that date to Teaching Day.
+                <h3 class="card__title" style="margin: 0 0 4px 0;">Indian Festival Holidays Review Queue ({{ proposed_count }})</h3>
+                <p style="font-size: 0.82rem; color: var(--color-gray-500); margin: 0;">
+                    Verified Indian festival suggestions remain private to HOD until approved. Only approved holidays appear on the official calendar.
                 </p>
             </div>
+            <form method="post" action="{% url load_festivals_url_name %}" style="display: flex; gap: 8px; align-items: center;">
+                {% csrf_token %}
+                <select name="festival_year" class="form-select" aria-label="Festival year">
+                    {% for fy in supported_festival_years %}
+                        <option value="{{ fy }}" {% if fy == calendar_grid.year %}selected{% endif %}>{{ fy }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="btn btn--primary btn--sm">Load Indian Festivals</button>
+            </form>
         </div>
 
-        <form method="get" action="" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; align-items: flex-end;">
-            <input type="hidden" name="year" value="{{ calendar_grid.year }}">
-            <input type="hidden" name="month" value="{{ calendar_grid.month }}">
-            <div style="flex: 1; min-width: 170px;">
-                <input type="text" name="q" value="{{ search_query }}" placeholder="Search holiday name or notes..." class="form-input" style="width: 100%;">
-            </div>
-            <div style="width: 165px;">
-                <select name="scope" class="form-select" style="width: 100%;">
-                    <option value="">All Scopes</option>
-                    <option value="COLLEGE" {% if scope_filter == 'COLLEGE' %}selected{% endif %}>College-Wide</option>
-                    <option value="DEPARTMENT" {% if scope_filter == 'DEPARTMENT' %}selected{% endif %}>Department-Specific</option>
-                </select>
-            </div>
-            <button type="submit" class="btn btn--primary btn--sm">Filter</button>
-            {% if search_query or scope_filter %}
-                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}" class="btn btn--outline btn--sm">Clear</a>
-            {% endif %}
-        </form>
-
-        {% if holidays_page and holidays_page.object_list %}
+        {% if proposed_holidays %}
         <div class="table-responsive">
             <table class="data-table">
                 <thead>
                     <tr>
                         <th>Date (DD-MM-YYYY)</th>
-                        <th>Holiday Name</th>
-                        <th>Scope</th>
-                        <th>Actions</th>
+                        <th>Festival Name</th>
+                        <th>Category &amp; Verification Source</th>
+                        <th>Description</th>
+                        <th>HOD Decision</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for h in holidays_page %}
+                    {% for p in proposed_holidays %}
                     <tr>
                         <td>
-                            <strong>{{ h.calendar_date|default:h.start_date|date:"d-m-Y" }}</strong>
-                            <br><small style="color: var(--color-gray-500);">{{ h.calendar_date|default:h.start_date|date:"l" }}</small>
+                            <strong>{{ p.calendar_date|date:"d-m-Y" }}</strong>
+                            <br><small style="color: var(--color-gray-500);">{{ p.calendar_date|date:"l" }}</small>
                         </td>
+                        <td><strong style="color: #b45309;">{{ p.holiday_info|default:p.title }}</strong></td>
                         <td>
-                            <strong style="color: #92400e;">{{ h.holiday_info|default:h.title }}</strong>
-                            {% if h.description %}
-                                <p style="font-size: 0.78rem; color: var(--color-gray-500); margin: 2px 0 0 0;">{{ h.description }}</p>
+                            {{ p.get_holiday_category_display }}
+                            {% if p.verification_source %}
+                                <br><small style="color: var(--color-gray-500);">{{ p.verification_source }}</small>
                             {% endif %}
                         </td>
-                        <td>
-                            {% if h.department %}
-                                <span class="badge badge--info">{{ h.department.code }}</span>
-                            {% else %}
-                                <span class="badge badge--success">College-Wide</span>
-                            {% endif %}
-                        </td>
+                        <td>{{ p.description }}</td>
                         <td>
                             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                                <a href="{% url edit_url_name h.pk %}" class="btn btn--outline btn--sm">Edit</a>
-                                <form method="post" action="{% url delete_url_name h.pk %}" style="display: inline;" onsubmit="return confirm('Remove holiday &quot;{{ h.holiday_info|default:h.title|escapejs }}&quot; on {{ h.calendar_date|default:h.start_date|date:'d-m-Y' }}? This date will become a Teaching Day.');">
+                                <form method="post" action="{% url approve_url_name p.pk %}" style="display: inline;">
                                     {% csrf_token %}
-                                    <button type="submit" class="btn btn--outline btn--sm" style="color: var(--color-danger); border-color: var(--color-danger);">
-                                        Delete
-                                    </button>
+                                    <button type="submit" class="btn btn--primary btn--sm">Approve</button>
+                                </form>
+                                <a href="{% url edit_url_name p.pk %}" class="btn btn--outline btn--sm">Edit</a>
+                                <form method="post" action="{% url reject_url_name p.pk %}" style="display: inline;" onsubmit="return confirm('Dismiss proposed festival &quot;{{ p.holiday_info|escapejs }}&quot;?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn--outline btn--sm" style="color: var(--color-danger); border-color: var(--color-danger);">Dismiss</button>
                                 </form>
                             </div>
                         </td>
@@ -78,99 +304,60 @@
                 </tbody>
             </table>
         </div>
-
-        {% if holidays_page.has_other_pages %}
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 8px;">
-            <small style="color: var(--color-gray-500);">Page {{ holidays_page.number }} of {{ holidays_page.paginator.num_pages }}</small>
-            <div style="display: flex; gap: 6px;">
-                {% if holidays_page.has_previous %}
-                    <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;page={{ holidays_page.previous_page_number }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">&larr; Prev</a>
-                {% endif %}
-                {% if holidays_page.has_next %}
-                    <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;page={{ holidays_page.next_page_number }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">Next &rarr;</a>
-                {% endif %}
-            </div>
-        </div>
-        {% endif %}
-
         {% else %}
-        <div style="text-align: center; padding: 30px 14px; color: var(--color-gray-500);">
-            <p style="margin: 0 0 4px 0;">No official holidays declared yet.</p>
-            <small>All dates currently count as Teaching Days.</small>
-        </div>
+        <p style="font-size: 0.84rem; color: var(--color-gray-500); margin: 0;">
+            No pending festival proposals right now. Select a verified year above and click <strong>Load Indian Festivals</strong> to review or approve regional/institutional festival holidays.
+        </p>
         {% endif %}
     </div>
 
-    <!-- Publish Holiday Form -->
+    <!-- HOD Audit History -->
+    {% if audit_logs %}
     <div class="card">
-        <h3 class="card__title" style="margin-bottom: 14px;">Declare New Holiday</h3>
-        <form method="post" action="{% url manage_post_url %}">
-            {% csrf_token %}
-
-            {% if form.non_field_errors %}
-            <div class="alert alert--danger" style="margin-bottom: 14px;">
-                {% for error in form.non_field_errors %}
-                    <div>{{ error }}</div>
-                {% endfor %}
-            </div>
-            {% endif %}
-
-            <div class="form-group">
-                <label for="{{ form.holiday_date.id_for_label }}">Holiday Date *</label>
-                {{ form.holiday_date }}
-                {% for error in form.holiday_date.errors %}
-                    <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                {% endfor %}
-            </div>
-
-            <div class="form-group">
-                <label for="{{ form.holiday_name.id_for_label }}">Holiday Name *</label>
-                {{ form.holiday_name }}
-                {% for error in form.holiday_name.errors %}
-                    <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                {% endfor %}
-            </div>
-
-            <div class="form-group">
-                <label for="{{ form.scope.id_for_label }}">Applicable Scope *</label>
-                {{ form.scope }}
-                {% for error in form.scope.errors %}
-                    <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                {% endfor %}
-            </div>
-
-            <div class="form-group" id="holidayDeptGroup">
-                <label for="{{ form.department.id_for_label }}">Department (if Department-specific)</label>
-                {{ form.department }}
-                {% for error in form.department.errors %}
-                    <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                {% endfor %}
-            </div>
-
-            <div class="form-group">
-                <label for="{{ form.description.id_for_label }}">Description / Remarks (Optional)</label>
-                {{ form.description }}
-                {% for error in form.description.errors %}
-                    <small style="color: var(--color-danger); display: block; margin-top: 4px;">{{ error }}</small>
-                {% endfor %}
-            </div>
-
-            <button type="submit" class="btn btn--primary btn--block" style="padding: 11px; font-weight: 700;">
-                Save &amp; Publish Holiday
-            </button>
-        </form>
+        <h3 class="card__title" style="margin: 0 0 10px 0;">Calendar Audit History (Recent Changes)</h3>
+        <div class="table-responsive">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>Action</th>
+                        <th>Target Date &amp; Title</th>
+                        <th>Performed By</th>
+                        <th>Reason / Notes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in audit_logs %}
+                    <tr>
+                        <td><small>{{ log.created_at|date:"d-m-Y H:i" }}</small></td>
+                        <td><span class="badge badge--info">{{ log.get_action_display }}</span></td>
+                        <td>
+                            <strong>{{ log.target_title_snapshot|default:"—" }}</strong>
+                            {% if log.target_date_snapshot %}
+                                <small style="color: var(--color-gray-500);">({{ log.target_date_snapshot|date:"d-m-Y" }})</small>
+                            {% endif %}
+                        </td>
+                        <td><small>{{ log.actor.get_full_name|default:log.actor.username }}</small></td>
+                        <td><small style="color: var(--color-gray-600);">{{ log.reason|default:"—" }}</small></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
+    {% endif %}
 </div>
+
 <script>
 (function () {
-    var scopeEl = document.getElementById('id_scope');
-    var deptGroup = document.getElementById('holidayDeptGroup');
-    if (!scopeEl || !deptGroup) return;
-    function syncScope() {
-        deptGroup.style.display = scopeEl.value === 'DEPARTMENT' ? '' : 'none';
+    var scopeSelect = document.getElementById('id_scope');
+    var deptGroup = document.getElementById('manageHolidayDeptGroup');
+    if (!scopeSelect || !deptGroup) return;
+    function syncDeptField() {
+        deptGroup.style.display = scopeSelect.value === 'DEPARTMENT' ? '' : 'none';
     }
-    scopeEl.addEventListener('change', syncScope);
-    syncScope();
+    scopeSelect.addEventListener('change', syncDeptField);
+    syncDeptField();
 })();
 </script>
 {% endif %}

@@ -1,82 +1,389 @@
-<!-- Reusable ASM Institution Academic Calendar Monthly Grid (Mon - Sun) -->
-<div class="card" style="margin-bottom: 24px;">
-    <div class="asm-cal-header">
+{% load static %}
+<!-- Enhanced ASM Institution Academic Calendar (Month / Year / List Views + Modal + Upcoming) -->
+<div class="asm-cal-banner">
+    <div class="asm-cal-banner__brand">
+        <img src="{% static 'images/asm_logo.png' %}" alt="ASM Institution Logo" class="asm-cal-banner__logo">
         <div>
-            <h2 style="font-size: 1.35rem; font-weight: 800; color: #0f2b4c; margin: 0 0 4px 0;">
-                ASM Institution Academic Calendar
-            </h2>
-            <p style="font-size: 0.86rem; color: var(--color-gray-500); margin: 0;">
-                Showing <strong>{{ calendar_grid.month_year_label }}</strong> &bull;
-                {{ calendar_grid.teaching_days_count }} Teaching Day(s) &bull;
-                {{ calendar_grid.holidays_count }} Declared Holiday(s)
-            </p>
+            <h2 class="asm-cal-banner__title">ASM INSTITUTION ACADEMIC CALENDAR</h2>
+            <p class="asm-cal-banner__subtitle">Academic Schedule, Weekly Holidays and Institutional Events</p>
+        </div>
+    </div>
+    <div class="asm-cal-banner__meta">
+        <span class="asm-cal-ay-badge">Academic Year {{ academic_year_label }}</span>
+        <span class="asm-cal-ay-badge">{{ calendar_grid.month_year_label }}</span>
+    </div>
+</div>
+
+<div class="card" style="margin-bottom: 24px;">
+    <!-- Interactive Toolbar: Prev / Today / Next + View Switcher -->
+    <div class="asm-cal-toolbar">
+        <div class="asm-cal-nav">
+            {% if view_mode == 'year' or view_mode == 'list' %}
+                <a href="?year={{ prev_year_val }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}" class="btn btn--outline btn--sm">
+                    &larr; {{ prev_year_val }}
+                </a>
+                <a href="?year={{ today.year }}&amp;month={{ today.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}" class="btn btn--secondary btn--sm">
+                    Today ({{ today|date:"d-m-Y" }})
+                </a>
+                <a href="?year={{ next_year_val }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ category_filter }}" class="btn btn--outline btn--sm">
+                    {{ next_year_val }} &rarr;
+                </a>
+            {% else %}
+                <a href="?year={{ calendar_grid.prev_year }}&amp;month={{ calendar_grid.prev_month }}&amp;view=month&amp;category={{ category_filter }}" class="btn btn--outline btn--sm">
+                    &larr; {{ calendar_grid.prev_label }}
+                </a>
+                <a href="?year={{ calendar_grid.today.year }}&amp;month={{ calendar_grid.today.month }}&amp;view=month&amp;category={{ category_filter }}" class="btn btn--secondary btn--sm">
+                    Today ({{ calendar_grid.today|date:"d-m-Y" }})
+                </a>
+                <a href="?year={{ calendar_grid.next_year }}&amp;month={{ calendar_grid.next_month }}&amp;view=month&amp;category={{ category_filter }}" class="btn btn--outline btn--sm">
+                    {{ calendar_grid.next_label }} &rarr;
+                </a>
+            {% endif %}
         </div>
 
-        <div class="asm-cal-nav">
-            <a href="?year={{ calendar_grid.prev_year }}&amp;month={{ calendar_grid.prev_month }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">
-                &larr; {{ calendar_grid.prev_label }}
-            </a>
-            <a href="?year={{ calendar_grid.today.year }}&amp;month={{ calendar_grid.today.month }}" class="btn btn--secondary btn--sm">
-                Today ({{ calendar_grid.today|date:"d-m-Y" }})
-            </a>
-            <a href="?year={{ calendar_grid.next_year }}&amp;month={{ calendar_grid.next_month }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if scope_filter %}&amp;scope={{ scope_filter|urlencode }}{% endif %}" class="btn btn--outline btn--sm">
-                {{ calendar_grid.next_label }} &rarr;
-            </a>
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span style="font-size: 0.84rem; color: var(--color-gray-600);">
+                {% if view_mode == 'year' and year_overview %}
+                    <strong>{{ year_overview.year }}</strong> &bull;
+                    {{ year_overview.total_teaching }} Teaching Day(s) &bull;
+                    {{ year_overview.total_holidays }} Official Holiday(s)
+                {% else %}
+                    <strong>{{ calendar_grid.month_year_label }}</strong> &bull;
+                    {{ calendar_grid.teaching_days_count }} Teaching Day(s) &bull;
+                    {{ calendar_grid.holidays_count }} Holiday(s)
+                {% endif %}
+            </span>
+
+            <div class="asm-cal-view-switch" role="tablist" aria-label="Calendar view mode">
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view=month&amp;category={{ category_filter }}" class="asm-cal-view-btn {% if view_mode == 'month' %}asm-cal-view-btn--active{% endif %}">Month View</a>
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view=year&amp;category={{ category_filter }}" class="asm-cal-view-btn {% if view_mode == 'year' %}asm-cal-view-btn--active{% endif %}">Year View</a>
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view=list&amp;category={{ category_filter }}" class="asm-cal-view-btn {% if view_mode == 'list' %}asm-cal-view-btn--active{% endif %}">List View</a>
+            </div>
         </div>
     </div>
 
+    <!-- Category Filter Pills -->
+    <div class="asm-cal-filter-bar">
+        <div class="asm-cal-filter-pills" role="navigation" aria-label="Holiday category filter">
+            {% for cat_key, cat_label in category_filter_choices %}
+                <a href="?year={{ calendar_grid.year }}&amp;month={{ calendar_grid.month }}&amp;view={{ view_mode }}&amp;category={{ cat_key }}"
+                   class="asm-cal-filter-pill {% if category_filter == cat_key %}asm-cal-filter-pill--active{% endif %}">
+                    {{ cat_label }}
+                </a>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Colour Legend -->
     <div class="asm-cal-legend">
         <span class="asm-cal-legend__item">
-            <span class="asm-cal-dot asm-cal-dot--teaching"></span>
-            TEACHING DAY (Default for all normal dates)
-        </span>
-        <span class="asm-cal-legend__item">
             <span class="asm-cal-dot asm-cal-dot--holiday"></span>
-            HOLIDAY (Declared by HOD)
+            Red = Holiday (Sundays, National &amp; Approved Holidays)
         </span>
         <span class="asm-cal-legend__item">
             <span class="asm-cal-dot asm-cal-dot--today"></span>
-            Today ({{ calendar_grid.today|date:"d-m-Y" }})
+            Blue = Today ({{ calendar_grid.today|date:"d-m-Y" }})
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--teaching"></span>
+            Neutral = Teaching Day
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--department"></span>
+            Purple = Department-specific Holiday
         </span>
     </div>
 
-    <div class="asm-cal-scroll">
-        <table class="asm-cal-grid" aria-label="ASM Institution Academic Calendar for {{ calendar_grid.month_year_label }}">
-            <thead>
-                <tr>
-                    {% for day_header in calendar_grid.weekday_headers %}
-                        <th>{{ day_header }}</th>
-                    {% endfor %}
-                </tr>
-            </thead>
-            <tbody>
-                {% for week in calendar_grid.weeks %}
-                <tr>
-                    {% for cell in week %}
-                    <td class="asm-cal-cell {% if not cell.in_month %}asm-cal-cell--out{% endif %} {% if cell.is_holiday %}asm-cal-cell--holiday{% else %}asm-cal-cell--teaching{% endif %} {% if cell.is_today %}asm-cal-cell--today{% endif %}">
-                        <div class="asm-cal-cell__top">
-                            <span class="asm-cal-cell__num">{{ cell.day_num }}</span>
-                            {% if cell.is_today %}
-                                <span class="asm-cal-today-tag">Today</span>
-                            {% endif %}
+    <!-- Main Calendar Area + Upcoming Holidays Card -->
+    <div class="asm-cal-main-grid">
+        <div>
+            {% if view_mode == 'year' and year_overview %}
+                <!-- Google Calendar-inspired 12-Month Grid -->
+                <div class="asm-year-grid">
+                    {% for m in year_overview.months %}
+                    <a href="?year={{ m.year }}&amp;month={{ m.month }}&amp;view=month&amp;category={{ category_filter }}" class="asm-mini-month">
+                        <div class="asm-mini-month__header">
+                            <span class="asm-mini-month__title">{{ m.name }} {{ m.year }}</span>
+                            <span class="asm-mini-month__count">{{ m.holidays_count }} Holiday(s)</span>
                         </div>
-
-                        {% if cell.is_holiday %}
-                            <span class="asm-cal-status-pill asm-cal-status-pill--holiday">HOLIDAY</span>
-                            {% for h in cell.holidays %}
-                                <div class="asm-cal-holiday-name" title="{{ h.description|default:h.name }}">
-                                    {{ h.name }}
-                                    <span class="asm-cal-holiday-scope">{{ h.scope_label }}</span>
-                                </div>
-                            {% endfor %}
-                        {% else %}
-                            <span class="asm-cal-status-pill asm-cal-status-pill--teaching">TEACHING DAY</span>
-                        {% endif %}
-                    </td>
+                        <table class="asm-mini-month__table">
+                            <thead>
+                                <tr>
+                                    {% for wd in year_overview.weekday_short %}
+                                        <th>{{ wd }}</th>
+                                    {% endfor %}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for week in m.weeks %}
+                                <tr>
+                                    {% for cell in week %}
+                                    <td class="{% if not cell.in_month %}asm-mini-day--out{% else %}{% if cell.is_visible_holiday %}asm-mini-day--{{ cell.css_variant }}{% endif %}{% if cell.is_today %} asm-mini-day--today{% endif %}{% endif %}"
+                                        title="{{ cell.tooltip }}">
+                                        {{ cell.day_num }}
+                                    </td>
+                                    {% endfor %}
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </a>
                     {% endfor %}
-                </tr>
+                </div>
+
+            {% elif view_mode == 'list' %}
+                <!-- Chronological Year List View -->
+                {% if year_holiday_list %}
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Day</th>
+                                <th>Holiday Name</th>
+                                <th>Category</th>
+                                <th>Scope</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in year_holiday_list %}
+                            <tr class="asm-cal-cell--clickable"
+                                data-cal-trigger
+                                data-cal-date="{{ item.long_date_display|escape }}"
+                                data-cal-weekday="{{ item.weekday|escape }}"
+                                data-cal-name="{{ item.primary_name|escape }}"
+                                data-cal-category="{{ item.primary_category_label|escape }}"
+                                data-cal-scope="{{ item.scope_label|escape }}"
+                                data-cal-approval="{{ item.approval_status_label|escape }}"
+                                data-cal-publisher="{{ item.published_by|escape }}"
+                                data-cal-description="{{ item.description|escape }}"
+                                data-cal-variant="{{ item.css_variant|escape }}"
+                                data-cal-holidays="{% for h in item.all_official_holidays %}{{ h.name|escape }} ({{ h.category_label|escape }}){% if not forloop.last %}||{% endif %}{% endfor %}">
+                                <td><strong>{{ item.date_display }}</strong></td>
+                                <td>{{ item.weekday }}</td>
+                                <td>
+                                    <strong style="color: {% if item.has_department_holiday %}#5b21b6{% else %}#991b1b{% endif %};">
+                                        {{ item.primary_name }}
+                                    </strong>
+                                    {% if item.all_official_holidays|length > 1 %}
+                                        <span class="badge badge--info" style="margin-left: 4px;">+{{ item.all_official_holidays|length|add:"-1" }} more</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ item.primary_category_label }}</td>
+                                <td>{{ item.scope_label }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div style="text-align: center; padding: 36px 16px; color: var(--color-gray-500); border: 1px dashed var(--color-gray-300); border-radius: 10px;">
+                    No official holidays matched the selected filter in {{ calendar_grid.year }}.
+                </div>
+                {% endif %}
+
+            {% else %}
+                <!-- Interactive Monday-Sunday Monthly Grid -->
+                <div class="asm-cal-scroll">
+                    <table class="asm-cal-grid" aria-label="ASM Institution Academic Calendar for {{ calendar_grid.month_year_label }}">
+                        <thead>
+                            <tr>
+                                {% for day_header in calendar_grid.weekday_headers %}
+                                    <th class="{% if forloop.last %}asm-cal-th--sunday{% endif %}">{{ day_header }}</th>
+                                {% endfor %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for week in calendar_grid.weeks %}
+                            <tr>
+                                {% for cell in week %}
+                                <td class="asm-cal-cell asm-cal-cell--clickable {% if not cell.in_month %}asm-cal-cell--out{% endif %} asm-cal-cell--{{ cell.css_variant }} {% if cell.is_today %}asm-cal-cell--today{% endif %} {% if cell.is_selected %}asm-cal-cell--selected{% endif %}"
+                                    tabindex="0"
+                                    role="button"
+                                    aria-label="{{ cell.long_date_display }} - {{ cell.primary_name }}"
+                                    data-cal-trigger
+                                    data-cal-date="{{ cell.long_date_display|escape }}"
+                                    data-cal-weekday="{{ cell.weekday|escape }}"
+                                    data-cal-name="{{ cell.primary_name|escape }}"
+                                    data-cal-category="{{ cell.primary_category_label|escape }}"
+                                    data-cal-scope="{{ cell.scope_label|escape }}"
+                                    data-cal-approval="{{ cell.approval_status_label|escape }}"
+                                    data-cal-publisher="{{ cell.published_by|escape }}"
+                                    data-cal-description="{{ cell.description|escape }}"
+                                    data-cal-variant="{{ cell.css_variant|escape }}"
+                                    data-cal-holidays="{% for h in cell.all_official_holidays %}{{ h.name|escape }} ({{ h.category_label|escape }}){% if not forloop.last %}||{% endif %}{% endfor %}">
+                                    <div class="asm-cal-cell__top">
+                                        <span class="asm-cal-cell__num">{{ cell.day_num }}</span>
+                                        {% if cell.is_today %}
+                                            <span class="asm-cal-today-tag">Today</span>
+                                        {% endif %}
+                                    </div>
+
+                                    {% if cell.is_visible_holiday %}
+                                        <span class="asm-cal-status-pill {% if cell.css_variant == 'department' %}asm-cal-status-pill--department{% else %}asm-cal-status-pill--holiday{% endif %}">
+                                            {% if cell.css_variant == 'department' %}DEPT HOLIDAY{% else %}HOLIDAY{% endif %}
+                                        </span>
+                                        {% for h in cell.holidays %}
+                                            <div class="asm-cal-holiday-name" title="{{ h.description|default:h.name }}">
+                                                {{ h.name }}
+                                                <span class="asm-cal-holiday-scope">{{ h.category_label }} &bull; {{ h.scope_label }}</span>
+                                            </div>
+                                        {% endfor %}
+                                    {% elif cell.is_sunday_working %}
+                                        <span class="asm-cal-status-pill asm-cal-status-pill--sunday-working">WORKING DAY</span>
+                                        <div class="asm-cal-holiday-name">{{ cell.primary_name }}</div>
+                                    {% else %}
+                                        <span class="asm-cal-status-pill asm-cal-status-pill--teaching">TEACHING DAY</span>
+                                    {% endif %}
+                                </td>
+                                {% endfor %}
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+        </div>
+
+        <!-- Upcoming Official Holidays Card (Next 5 Deduplicated Holidays) -->
+        <aside class="asm-cal-upcoming-card" aria-label="Upcoming Holidays">
+            <h3 class="card__title" style="margin: 0 0 4px 0; font-size: 1rem;">Upcoming Holidays</h3>
+            <p style="margin: 0; font-size: 0.78rem; color: var(--color-gray-500);">
+                Next 5 official holidays (click any item for details).
+            </p>
+            {% if upcoming_holidays %}
+            <ul class="asm-cal-upcoming-list">
+                {% for up in upcoming_holidays %}
+                <li class="asm-cal-upcoming-item"
+                    tabindex="0"
+                    role="button"
+                    data-cal-trigger
+                    data-cal-date="{{ up.long_date_display|escape }}"
+                    data-cal-weekday="{{ up.weekday|escape }}"
+                    data-cal-name="{{ up.primary_name|escape }}"
+                    data-cal-category="{{ up.primary_category_label|escape }}"
+                    data-cal-scope="{{ up.scope_label|escape }}"
+                    data-cal-approval="{{ up.approval_status_label|escape }}"
+                    data-cal-publisher="{{ up.published_by|escape }}"
+                    data-cal-description="{{ up.description|escape }}"
+                    data-cal-variant="{{ up.css_variant|escape }}"
+                    data-cal-holidays="{% for h in up.all_official_holidays %}{{ h.name|escape }} ({{ h.category_label|escape }}){% if not forloop.last %}||{% endif %}{% endfor %}">
+                    <div class="asm-cal-upcoming-date {% if up.has_department_holiday %}asm-cal-upcoming-date--dept{% endif %}">
+                        <span class="asm-cal-upcoming-date__day">{{ up.date|date:"d" }}</span>
+                        <span class="asm-cal-upcoming-date__mon">{{ up.date|date:"M" }}</span>
+                    </div>
+                    <div style="min-width: 0; flex: 1;">
+                        <div style="font-size: 0.84rem; font-weight: 700; color: {% if up.has_department_holiday %}#5b21b6{% else %}#991b1b{% endif %}; line-height: 1.25;">
+                            {{ up.primary_name }}
+                        </div>
+                        <div style="font-size: 0.74rem; color: var(--color-gray-500); margin-top: 2px;">
+                            {{ up.weekday }} &bull; {{ up.primary_category_label }}
+                        </div>
+                    </div>
+                </li>
                 {% endfor %}
-            </tbody>
-        </table>
+            </ul>
+            {% else %}
+            <p style="margin: 12px 0 0; font-size: 0.82rem; color: var(--color-gray-500);">
+                No upcoming official holidays matched the selected filter.
+            </p>
+            {% endif %}
+        </aside>
     </div>
 </div>
+
+{% include "calendar_management/_holiday_detail_modal.html" %}
+
+<script>
+(function () {
+    var modal = document.getElementById('asmCalDetailModal');
+    if (!modal) return;
+    var header = document.getElementById('asmModalHeader');
+    var titleEl = document.getElementById('asmModalTitle');
+    var subtitleEl = document.getElementById('asmModalSubtitle');
+    var nameEl = document.getElementById('asmModalName');
+    var dateEl = document.getElementById('asmModalDate');
+    var weekdayEl = document.getElementById('asmModalWeekday');
+    var categoryEl = document.getElementById('asmModalCategory');
+    var scopeEl = document.getElementById('asmModalScope');
+    var approvalEl = document.getElementById('asmModalApproval');
+    var publisherEl = document.getElementById('asmModalPublisher');
+    var descEl = document.getElementById('asmModalDescription');
+    var extraWrap = document.getElementById('asmModalExtraHolidays');
+    var extraList = document.getElementById('asmModalExtraList');
+
+    function openDetailModal(trigger) {
+        document.querySelectorAll('.asm-cal-cell--selected').forEach(function (el) {
+            el.classList.remove('asm-cal-cell--selected');
+        });
+        if (trigger.classList.contains('asm-cal-cell')) {
+            trigger.classList.add('asm-cal-cell--selected');
+        }
+
+        var variant = trigger.getAttribute('data-cal-variant') || 'teaching';
+        header.className = 'asm-cal-modal__header';
+        if (variant === 'department') {
+            header.classList.add('asm-cal-modal__header--department');
+        } else if (variant === 'holiday' || variant === 'sunday') {
+            header.classList.add('asm-cal-modal__header--holiday');
+        }
+
+        var title = trigger.getAttribute('data-cal-name') || 'Date Details';
+        var fullDate = trigger.getAttribute('data-cal-date') || '';
+        titleEl.textContent = title;
+        subtitleEl.textContent = fullDate;
+        nameEl.textContent = title;
+        dateEl.textContent = fullDate;
+        weekdayEl.textContent = trigger.getAttribute('data-cal-weekday') || '—';
+        categoryEl.textContent = trigger.getAttribute('data-cal-category') || '—';
+        scopeEl.textContent = trigger.getAttribute('data-cal-scope') || 'College-Wide';
+        approvalEl.textContent = trigger.getAttribute('data-cal-approval') || '—';
+        publisherEl.textContent = trigger.getAttribute('data-cal-publisher') || 'ASM Institution Academic Calendar';
+        descEl.textContent = trigger.getAttribute('data-cal-description') || 'Regular academic schedule.';
+
+        var rawHolidays = (trigger.getAttribute('data-cal-holidays') || '').trim();
+        var items = rawHolidays ? rawHolidays.split('||').filter(Boolean) : [];
+        if (items.length > 1) {
+            extraList.innerHTML = '';
+            items.forEach(function (txt) {
+                var li = document.createElement('li');
+                li.textContent = txt;
+                extraList.appendChild(li);
+            });
+            extraWrap.style.display = 'block';
+        } else {
+            extraWrap.style.display = 'none';
+        }
+
+        modal.removeAttribute('hidden');
+        modal.classList.add('is-open');
+    }
+
+    function closeDetailModal() {
+        modal.classList.remove('is-open');
+        modal.setAttribute('hidden', 'hidden');
+    }
+
+    document.querySelectorAll('[data-cal-trigger]').forEach(function (el) {
+        el.addEventListener('click', function () {
+            openDetailModal(el);
+        });
+        el.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openDetailModal(el);
+            }
+        });
+    });
+
+    document.querySelectorAll('[data-asm-modal-close]').forEach(function (btn) {
+        btn.addEventListener('click', closeDetailModal);
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && modal.classList.contains('is-open')) {
+            closeDetailModal();
+        }
+    });
+})();
+</script>

@@ -1,4 +1,4 @@
-{% extends "calendar_management/base_calendar.html" %}
+{% extends base_template|default:"calendar_management/base_calendar.html" %}
 
 {% block title %}ASM Institution Academic Calendar – LeaveEase{% endblock %}
 {% block page_title %}ASM Institution Academic Calendar{% endblock %}
@@ -6,10 +6,8 @@
 {% block content %}
 {% include "calendar_management/_monthly_calendar.html" %}
 
-{% if is_hod_manager %}
-    {% with manage_post_url='calendar_management:overview' edit_url_name='calendar_management:edit_holiday' delete_url_name='calendar_management:delete_date' %}
-        {% include "calendar_management/_manage_holidays.html" %}
-    {% endwith %}
+{% if is_hod %}
+    {% include "calendar_management/_manage_holidays.html" %}
 {% else %}
     <!-- Read-Only Declared Holidays Summary for Students, Mentors & Class Teachers -->
     <div class="card">
@@ -17,10 +15,10 @@
             <div>
                 <h3 class="card__title" style="margin: 0 0 2px 0;">Official Institutional Holidays ({{ total_holidays_count }})</h3>
                 <p style="font-size: 0.84rem; color: var(--color-gray-500); margin: 0;">
-                    All normal working dates are Teaching Days automatically. Holidays listed below are declared by HOD.
+                    All Sundays &amp; National Holidays are automatic. All normal working weekdays are Teaching Days unless declared by HOD.
                 </p>
             </div>
-            <a href="{% url 'calendar_management:holidays' %}" class="btn btn--outline btn--sm">View Full Holiday List &rarr;</a>
+            <a href="{% url 'calendar_management:overview' %}?year={{ calendar_grid.year }}&amp;view=list" class="btn btn--outline btn--sm">View Year List &rarr;</a>
         </div>
         {% if holidays_page and holidays_page.object_list %}
         <div class="table-responsive">
@@ -30,6 +28,7 @@
                         <th>Date (DD-MM-YYYY)</th>
                         <th>Day</th>
                         <th>Holiday Name</th>
+                        <th>Category</th>
                         <th>Description</th>
                         <th>Scope</th>
                     </tr>
@@ -39,8 +38,9 @@
                     <tr>
                         <td><strong>{{ h.calendar_date|default:h.start_date|date:"d-m-Y" }}</strong></td>
                         <td>{{ h.calendar_date|default:h.start_date|date:"l" }}</td>
-                        <td><strong style="color: #92400e;">{{ h.holiday_info|default:h.title }}</strong></td>
-                        <td>{{ h.description|default:"Institutional Holiday" }}</td>
+                        <td><strong style="color: {% if h.department %}#5b21b6{% else %}#991b1b{% endif %};">{{ h.holiday_info|default:h.title }}</strong></td>
+                        <td>{{ h.get_holiday_category_display }}</td>
+                        <td>{{ h.description|default:"Official Holiday" }}</td>
                         <td>
                             {% if h.department %}
                                 <span class="badge badge--info">{{ h.department.code }}</span>
@@ -54,7 +54,7 @@
             </table>
         </div>
         {% else %}
-        <p style="color: var(--color-gray-500); margin: 0;">No holidays have been declared yet; all dates are Teaching Days.</p>
+        <p style="color: var(--color-gray-500); margin: 0;">No upcoming HOD-declared holidays yet; Sundays and National Holidays still apply automatically.</p>
         {% endif %}
     </div>
 {% endif %}

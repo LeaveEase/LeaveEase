@@ -1,15 +1,5 @@
-"""
-calendar_management/views.py
-============================
-Views for ASM Institution Academic Calendar display (Student, Mentor,
-Class Teacher, HOD) and HOD-exclusive Holiday Management (Create, Edit, Delete).
+from datetime import date, datetime
 
-Core Rule:
-- Every normal date is automatically considered a TEACHING DAY.
-- Only the HOD can declare, edit, or delete HOLIDAY exceptions.
-"""
-
-import datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -17,105 +7,552 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
 
 from accounts.decorators import role_required
 from accounts.models import User
-from .forms import HolidayForm
-from .models import AcademicCalendar
-from .services import (
+from calendar_management.forms import HolidayForm, SundayWorkingDayForm
+from calendar_management.indian_holidays import VERIFIED_FESTIVAL_YEARS
+from calendar_management.models import AcademicCalendar, AcademicCalendarAuditLog
+from calendar_management.services import (
+    HOLIDAY_CATEGORY_FILTERS,
+    _serialize_entry_for_audit,
     build_month_calendar_grid,
+    build_year_calendar_overview,
+    get_current_academic_year_label,
+    get_holiday_display_name,
     get_holidays_queryset,
+    get_sunday_overrides_queryset,
+    get_upcoming_holidays,
     get_user_department,
+    get_year_holiday_list,
     inspect_date_range_calendar,
+    load_indian_festival_proposals,
     parse_calendar_month_year,
+    record_calendar_audit,
 )
 
 
-def _assert_hod_can_manage_holiday(user, entry: AcademicCalendar) -> None:
-    """Enforces HOD role and department boundary on holiday edit/delete."""
-    if not user or user.role != User.Role.HOD:
-        raise PermissionDenied('Only HOD authorities can manage institutional holidays.')
+def _get_role_base_template(user):
+    if user.role == User.Role.STUDENT:
+        return 'students/base_student.html'
+    if user.role == User.Role.MENTOR:
+        return 'staff/mentor/base_mentor.html'
+    if user.role == User.Role.CLASS_TEACHER:
+        return 'staff/teacher/base_teacher.html'
+    if user.role == User.Role.HOD:
+        return 'staff/hod/base_hod.html'
+    return 'base.html'
+
+
+def _assert_hod_can_manage_holiday(user, entry):
+    if user.role != User.Role.HOD:
+        raise PermissionDenied("Only the Head of Department can modify holidays.")
     hod_dept = get_user_department(user)
-    if hod_dept and not user.is_superuser:
-        if entry.department_id is not None and entry.department_id != hod_dept.pk:
-            raise PermissionDenied('You may only modify holidays within your assigned department or college-wide scope.')
+    if entry.department_id and hod_dept and entry.department_id != hod_dept.id:
+        raise PermissionDenied("You cannot modify holidays belonging to another department.")
 
 
-def _build_calendar_context(request, *, include_manage_form: bool = True, edit_instance: AcademicCalendar | None = None) -> dict:
-    """Shared context builder for both /calendar/ and /staff/hod/calendar/."""
-    user = request.user
-    user_dept = get_user_department(user)
-    # Superusers view all holidays; scoped users view College-Wide + their Department holidays
-    scoped_dept = None if user.is_superuser else user_dept
+def _parse_iso_date(raw_value):
+    if not raw_value:
+        return None
+    for fmt in ('%Y-%m-%d', '%d-%m-%Y'):
+        try:
+            return datetime.strptime(raw_value.strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
 
-    month, year = parse_calendar_month_year(request.GET.get('month'), request.GET.get('year'))
-    cal_grid = build_month_calendar_grid(year, month, department=scoped_dept)
 
-    holidays_qs = get_holidays_queryset(department=scoped_dept)
-    search_query = request.GET.get('q', '').strip()
+def _build_calendar_context(request, *, include_manage_form=False, form_override=None, sunday_form_override=None):
+    today = timezone.localdate()
+    month, year = parse_calendar_month_year(
+        request.GET.get('month'),
+        request.GET.get('year'),
+        default_date=today,
+    )
+    selected_date = _parse_iso_date(request.GET.get('selected_date'))
+
+    view_mode = (request.GET.get('view') or 'month').strip().lower()
+    if view_mode not in ('month', 'year', 'list'):
+        view_mode = 'month'
+
+    valid_categories = {key for key, _ in HOLIDAY_CATEGORY_FILTERS}
+    category_filter = (request.GET.get('category') or 'ALL').strip().upper()
+    if category_filter not in valid_categories:
+        category_filter = 'ALL'
+
+    time_filter = (request.GET.get('time_filter') or 'upcoming').strip().lower()
+    if time_filter not in ('upcoming', 'past', 'proposed', 'all'):
+        time_filter = 'upcoming'
+
+    dept = get_user_department(request.user)
+    is_hod = request.user.role == User.Role.HOD
+
+    calendar_grid = build_month_calendar_grid(
+        year,
+        month,
+        department=dept,
+        today=today,
+        selected_date=selected_date,
+        category_filter=category_filter,
+    )
+    year_overview = (
+        build_year_calendar_overview(
+            year,
+            department=dept,
+            today=today,
+            category_filter=category_filter,
+        )
+        if view_mode == 'year'
+        else None
+    )
+    year_holiday_list = (
+        get_year_holiday_list(
+            year,
+            department=dept,
+            category_filter=category_filter,
+        )
+        if view_mode == 'list'
+        else None
+    )
+
+    upcoming_holidays = get_upcoming_holidays(
+        today=today,
+        department=dept,
+        limit=5,
+        category_filter=category_filter,
+    )
+
+    all_holidays_qs = get_holidays_queryset(department=dept, include_unapproved=is_hod)
+    month_holidays = [
+        h for h in all_holidays_qs.filter(
+            approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
+            calendar_date__year=year,
+            calendar_date__month=month,
+        )
+    ]
+
+    # Manage Holidays table query (filtered by category, time_filter, and optional search)
+    if is_hod and time_filter == 'proposed':
+        filtered_holidays_qs = all_holidays_qs.filter(
+            approval_status=AcademicCalendar.ApprovalStatus.PROPOSED
+        )
+    else:
+        filtered_holidays_qs = all_holidays_qs.filter(
+            approval_status=AcademicCalendar.ApprovalStatus.APPROVED
+        )
+        if time_filter == 'upcoming':
+            filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__gte=today)
+        elif time_filter == 'past':
+            filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__lt=today)
+
+    if category_filter == 'NATIONAL':
+        filtered_holidays_qs = filtered_holidays_qs.filter(
+            holiday_category=AcademicCalendar.HolidayCategory.NATIONAL
+        )
+    elif category_filter == 'FESTIVAL':
+        filtered_holidays_qs = filtered_holidays_qs.filter(
+            holiday_category=AcademicCalendar.HolidayCategory.FESTIVAL
+        )
+    elif category_filter == 'INSTITUTIONAL':
+        filtered_holidays_qs = filtered_holidays_qs.filter(
+            holiday_category=AcademicCalendar.HolidayCategory.INSTITUTIONAL
+        )
+    elif category_filter == 'DEPARTMENT':
+        filtered_holidays_qs = filtered_holidays_qs.filter(
+            Q(holiday_category=AcademicCalendar.HolidayCategory.DEPARTMENT)
+            | Q(department__isnull=False)
+        )
+
+    search_query = (request.GET.get('q') or '').strip()
     if search_query:
-        holidays_qs = holidays_qs.filter(
+        filtered_holidays_qs = filtered_holidays_qs.filter(
             Q(holiday_info__icontains=search_query)
             | Q(title__icontains=search_query)
             | Q(description__icontains=search_query)
         )
 
-    scope_filter = request.GET.get('scope', '').strip().upper()
-    if scope_filter == 'COLLEGE':
-        holidays_qs = holidays_qs.filter(department__isnull=True)
-    elif scope_filter == 'DEPARTMENT':
-        holidays_qs = holidays_qs.filter(department__isnull=False)
+    paginator = Paginator(filtered_holidays_qs, 10)
+    holidays_page = paginator.get_page(request.GET.get('page'))
 
-    paginator = Paginator(holidays_qs, 10)
-    holidays_page = paginator.get_page(request.GET.get('page', 1))
+    proposed_holidays = (
+        all_holidays_qs.filter(approval_status=AcademicCalendar.ApprovalStatus.PROPOSED)
+        if is_hod
+        else AcademicCalendar.objects.none()
+    )
+    sunday_overrides = (
+        get_sunday_overrides_queryset(department=dept).order_by('-calendar_date')
+        if is_hod
+        else AcademicCalendar.objects.none()
+    )
+    audit_logs = (
+        AcademicCalendarAuditLog.objects.select_related('actor').all()[:12]
+        if is_hod
+        else []
+    )
 
-    form = None
-    if include_manage_form and user.role == User.Role.HOD:
-        form = HolidayForm(
-            request.POST if request.method == 'POST' else None,
-            instance=edit_instance,
-            user=user,
-            hod_department=user_dept,
-        )
+    holiday_form = None
+    sunday_form = None
+    if include_manage_form and is_hod:
+        holiday_form = form_override or HolidayForm(user=request.user, hod_department=dept)
+        sunday_form = sunday_form_override or SundayWorkingDayForm(user=request.user, hod_department=dept)
 
     return {
-        'calendar_grid': cal_grid,
-        'holidays_page': holidays_page,
+        'base_template': _get_role_base_template(request.user),
+        'is_hod': is_hod,
+        'is_hod_manager': is_hod,
+        'can_manage_holidays': is_hod,
         'total_holidays_count': paginator.count,
+        'today': today,
+        'selected_date': selected_date,
+        'selected_date_iso': selected_date.isoformat() if selected_date else '',
+        'academic_year_label': get_current_academic_year_label(date(year, month, 1)),
+        'view_mode': view_mode,
+        'category_filter': category_filter,
+        'category_filter_choices': HOLIDAY_CATEGORY_FILTERS,
+        'time_filter': time_filter,
         'search_query': search_query,
-        'scope_filter': scope_filter,
-        'form': form,
-        'edit_instance': edit_instance,
-        'is_hod_manager': user.role == User.Role.HOD,
-        'user_department': user_dept,
-        'active_section': 'calendar_overview',
+        'calendar_grid': calendar_grid,
+        'year_overview': year_overview,
+        'year_holiday_list': year_holiday_list,
+        'upcoming_holidays': upcoming_holidays,
+        'month_holidays': month_holidays,
+        'holidays': holidays_page,
+        'holidays_page': holidays_page,
+        'proposed_holidays': proposed_holidays,
+        'proposed_count': proposed_holidays.count() if is_hod else 0,
+        'sunday_overrides': sunday_overrides,
+        'audit_logs': audit_logs,
+        'supported_festival_years': VERIFIED_FESTIVAL_YEARS,
+        'holiday_form': holiday_form,
+        'sunday_form': sunday_form,
+        'prev_year_val': year - 1,
+        'next_year_val': year + 1,
+        'page_heading': 'ASM Institution Academic Calendar',
+        'active_section': 'calendar',
+        'manage_post_url': 'calendar_management:overview',
+        'edit_url_name': 'calendar_management:edit_holiday',
+        'approve_url_name': 'calendar_management:approve_holiday',
+        'reject_url_name': 'calendar_management:reject_holiday',
+        'delete_url_name': 'calendar_management:delete_date',
+        'load_festivals_url_name': 'calendar_management:load_festivals',
+        'sunday_working_url_name': 'calendar_management:sunday_working',
+        'holidays_url_name': 'calendar_management:holidays',
     }
 
+
+def _redirect_to_calendar(request, target_date, *, default_route='calendar_management:overview', extra_query=''):
+    base_url = reverse(default_route)
+    if target_date:
+        query = f'?year={target_date.year}&month={target_date.month}&selected_date={target_date.isoformat()}'
+    else:
+        query = ''
+    if extra_query:
+        query = f'{query}&{extra_query}' if query else f'?{extra_query}'
+    return redirect(f'{base_url}{query}')
+
+
+# ---------------------------------------------------------------------------
+# Shared HOD Mutation Handlers (reused by both calendar_management & staff)
+# ---------------------------------------------------------------------------
+
+def handle_hod_create_holiday(request, *, redirect_route='calendar_management:overview'):
+    hod_dept = get_user_department(request.user)
+    form = HolidayForm(request.POST, user=request.user, hod_department=hod_dept)
+    if form.is_valid():
+        holiday = form.save(commit=False)
+        holiday.maintained_by = request.user
+        holiday.approval_status = AcademicCalendar.ApprovalStatus.APPROVED
+        holiday.is_verified = True
+        if not holiday.verification_source:
+            holiday.verification_source = 'HOD Declared Institutional Holiday'
+        holiday.save()
+        record_calendar_audit(
+            entry=holiday,
+            actor=request.user,
+            action=AcademicCalendarAuditLog.Action.CREATE,
+            previous_value=None,
+            new_value=_serialize_entry_for_audit(holiday),
+            reason=holiday.description or '',
+        )
+        messages.success(
+            request,
+            f'Holiday "{get_holiday_display_name(holiday)}" on {holiday.calendar_date.strftime("%d-%m-%Y")} published successfully.'
+        )
+        return _redirect_to_calendar(request, holiday.calendar_date, default_route=redirect_route), form
+    messages.error(request, 'Please correct the errors in the holiday form below.')
+    return None, form
+
+
+def handle_hod_edit_holiday(request, pk, *, cancel_url_name='calendar_management:overview', base_template=None):
+    entry = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, entry)
+
+    hod_dept = get_user_department(request.user)
+    previous_snapshot = _serialize_entry_for_audit(entry)
+    form = HolidayForm(
+        request.POST or None,
+        instance=entry,
+        user=request.user,
+        hod_department=hod_dept,
+    )
+    if request.method == 'POST' and form.is_valid():
+        updated = form.save(commit=False)
+        updated.maintained_by = request.user
+        if updated.approval_status == AcademicCalendar.ApprovalStatus.PROPOSED:
+            updated.approval_status = AcademicCalendar.ApprovalStatus.APPROVED
+        updated.is_verified = True
+        updated.save()
+        record_calendar_audit(
+            entry=updated,
+            actor=request.user,
+            action=AcademicCalendarAuditLog.Action.EDIT,
+            previous_value=previous_snapshot,
+            new_value=_serialize_entry_for_audit(updated),
+            reason=updated.description or '',
+        )
+        messages.success(
+            request,
+            f'Holiday "{get_holiday_display_name(updated)}" ({updated.calendar_date.strftime("%d-%m-%Y")}) updated successfully.'
+        )
+        return _redirect_to_calendar(request, updated.calendar_date, default_route=cancel_url_name)
+
+    return render(request, 'calendar_management/edit_holiday.html', {
+        'base_template': base_template or _get_role_base_template(request.user),
+        'cancel_url_name': cancel_url_name,
+        'form': form,
+        'entry': entry,
+        'page_heading': 'Edit Holiday',
+        'active_section': 'calendar',
+    })
+
+
+def handle_hod_approve_holiday(request, pk, *, redirect_route='calendar_management:overview'):
+    entry = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, entry)
+    previous_snapshot = _serialize_entry_for_audit(entry)
+
+    # Check if another approved holiday already exists for same date/department/scope
+    target_date = entry.calendar_date or entry.start_date
+    duplicate_qs = AcademicCalendar.objects.filter(
+        day_type=AcademicCalendar.DayType.HOLIDAY,
+        approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
+        calendar_date=target_date,
+    ).exclude(pk=entry.pk)
+    if entry.department_id:
+        duplicate_qs = duplicate_qs.filter(Q(department_id=entry.department_id) | Q(department__isnull=True))
+    else:
+        duplicate_qs = duplicate_qs.filter(department__isnull=True)
+
+    entry.approval_status = AcademicCalendar.ApprovalStatus.APPROVED
+    entry.maintained_by = request.user
+    entry.is_verified = True
+    entry.save()
+
+    record_calendar_audit(
+        entry=entry,
+        actor=request.user,
+        action=AcademicCalendarAuditLog.Action.APPROVE,
+        previous_value=previous_snapshot,
+        new_value=_serialize_entry_for_audit(entry),
+        reason=f'Approved proposed holiday "{get_holiday_display_name(entry)}"',
+    )
+    msg = f'Approved "{get_holiday_display_name(entry)}" ({target_date.strftime("%d-%m-%Y")}) as an official ASM holiday.'
+    if duplicate_qs.exists():
+        msg += ' Note: Multiple approved holidays now fall on this date and will be grouped cleanly.'
+    messages.success(request, msg)
+    return _redirect_to_calendar(request, target_date, default_route=redirect_route)
+
+
+def handle_hod_reject_holiday(request, pk, *, redirect_route='calendar_management:overview'):
+    entry = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, entry)
+    previous_snapshot = _serialize_entry_for_audit(entry)
+    target_date = entry.calendar_date or entry.start_date
+    title = get_holiday_display_name(entry)
+
+    entry.approval_status = AcademicCalendar.ApprovalStatus.REJECTED
+    entry.maintained_by = request.user
+    entry.save()
+
+    record_calendar_audit(
+        entry=entry,
+        actor=request.user,
+        action=AcademicCalendarAuditLog.Action.REJECT,
+        previous_value=previous_snapshot,
+        new_value=_serialize_entry_for_audit(entry),
+        reason=(request.POST.get('reason') or f'Dismissed proposed holiday "{title}"').strip(),
+    )
+    messages.info(request, f'Dismissed proposed holiday "{title}" ({target_date.strftime("%d-%m-%Y")}).')
+    return _redirect_to_calendar(request, target_date, default_route=redirect_route, extra_query='time_filter=proposed')
+
+
+def handle_hod_delete_holiday(request, pk, *, redirect_route='calendar_management:overview'):
+    entry = get_object_or_404(AcademicCalendar, pk=pk)
+    _assert_hod_can_manage_holiday(request.user, entry)
+    previous_snapshot = _serialize_entry_for_audit(entry)
+    cal_date = entry.calendar_date or entry.start_date
+    title = get_holiday_display_name(entry)
+    is_sunday_override = (
+        entry.day_type == AcademicCalendar.DayType.TEACHING_DAY
+        and entry.holiday_category == AcademicCalendar.HolidayCategory.SUNDAY_OVERRIDE
+    )
+    action_type = (
+        AcademicCalendarAuditLog.Action.REVERT_SUNDAY
+        if is_sunday_override
+        else AcademicCalendarAuditLog.Action.DELETE
+    )
+    record_calendar_audit(
+        entry=None,
+        actor=request.user,
+        action=action_type,
+        previous_value=previous_snapshot,
+        new_value=None,
+        reason=f'Removed "{title}"',
+        title_snapshot=title,
+        date_snapshot=cal_date,
+    )
+    entry.delete()
+    if is_sunday_override:
+        messages.success(
+            request,
+            f'Reverted Sunday Working Day exception on {cal_date.strftime("%d-%m-%Y")}. That Sunday is again a Weekly Holiday.'
+        )
+    else:
+        messages.success(
+            request,
+            f'Holiday "{title}" deleted from academic calendar. That date is now a Teaching Day.'
+        )
+    return _redirect_to_calendar(request, cal_date, default_route=redirect_route)
+
+
+def handle_hod_load_festivals(request, *, redirect_route='calendar_management:overview'):
+    hod_dept = get_user_department(request.user)
+    raw_year = request.POST.get('festival_year') or request.GET.get('year')
+    try:
+        year = int(raw_year)
+    except (TypeError, ValueError):
+        year = timezone.localdate().year
+
+    result = load_indian_festival_proposals(year, request.user, department=hod_dept)
+    if not result['verified_year']:
+        supported = ', '.join(str(y) for y in result['supported_years'])
+        messages.warning(
+            request,
+            f'No verified lunar festival catalog is available for {year}. Verified festival years currently available: {supported}. Statutory National Holidays still apply automatically.'
+        )
+    else:
+        record_calendar_audit(
+            entry=None,
+            actor=request.user,
+            action=AcademicCalendarAuditLog.Action.IMPORT_PROPOSALS,
+            previous_value=None,
+            new_value={'year': year, 'created_count': result['created_count'], 'skipped_count': result['skipped_count']},
+            reason=f'Loaded {year} Indian festival proposals for HOD review',
+            title_snapshot=f'{year} Indian Festival Proposals',
+            date_snapshot=date(year, 1, 1),
+        )
+        if result['created_count'] > 0:
+            messages.success(
+                request,
+                f'Loaded {result["created_count"]} Indian festival proposal(s) for {year} into HOD Review Queue. Approve the festivals observed by ASM Institution to publish them.'
+            )
+        else:
+            messages.info(
+                request,
+                f'All {year} Indian festival proposals are already loaded in the HOD review queue or calendar.'
+            )
+    return _redirect_to_calendar(request, date(year, 1, 1), default_route=redirect_route, extra_query='time_filter=proposed')
+
+
+def handle_hod_sunday_working_day(request, *, redirect_route='calendar_management:overview'):
+    hod_dept = get_user_department(request.user)
+    form = SundayWorkingDayForm(request.POST, user=request.user, hod_department=hod_dept)
+    if form.is_valid():
+        working_date = form.cleaned_data['working_date']
+        reason = form.cleaned_data['reason']
+        target_dept = form.cleaned_data.get('department')
+        override = AcademicCalendar.objects.create(
+            calendar_date=working_date,
+            start_date=working_date,
+            end_date=working_date,
+            applicable_year=working_date.year,
+            day_type=AcademicCalendar.DayType.TEACHING_DAY,
+            event_type=AcademicCalendar.DayType.TEACHING_DAY,
+            holiday_category=AcademicCalendar.HolidayCategory.SUNDAY_OVERRIDE,
+            approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
+            is_verified=True,
+            verification_source='HOD Authorized Sunday Working Day Exception',
+            is_holiday=False,
+            is_teaching_day=True,
+            title='Authorized Sunday Working Day',
+            holiday_info='',
+            teaching_day_info='Authorized Sunday Working Day',
+            description=reason,
+            department=target_dept,
+            maintained_by=request.user,
+        )
+        record_calendar_audit(
+            entry=override,
+            actor=request.user,
+            action=AcademicCalendarAuditLog.Action.SUNDAY_WORKING_DAY,
+            previous_value=None,
+            new_value=_serialize_entry_for_audit(override),
+            reason=reason,
+        )
+        messages.success(
+            request,
+            f'Authorized Sunday {working_date.strftime("%d-%m-%Y")} as an exceptional Working Day.'
+        )
+        return _redirect_to_calendar(request, working_date, default_route=redirect_route), form
+    messages.error(request, 'Please select a valid Sunday and provide a reason.')
+    return None, form
+
+
+# ---------------------------------------------------------------------------
+# Public / Authenticated Calendar Views (calendar_management namespace)
+# ---------------------------------------------------------------------------
 
 @login_required
 def calendar_overview(request):
     """
-    ASM Institution Academic Calendar (Monthly Grid).
-    Visible to Students, Mentors, Class Teachers, and HOD.
-    Only HOD can declare/manage holidays; unauthorized POST requests are blocked (403).
+    ASM Institution Academic Calendar view (shared across Student, Mentor, Class Teacher, HOD).
+    Only HOD can submit holiday additions via POST.
     """
+    holiday_form_override = None
     if request.method == 'POST':
         if request.user.role != User.Role.HOD:
-            raise PermissionDenied('Only HOD authorities can manage institutional holidays.')
+            raise PermissionDenied("Only the Head of Department can declare holidays.")
+        response, holiday_form_override = handle_hod_create_holiday(
+            request, redirect_route='calendar_management:overview'
+        )
+        if response is not None:
+            return response
 
-        user_dept = get_user_department(request.user)
-        form = HolidayForm(request.POST, user=request.user, hod_department=user_dept)
-        if form.is_valid():
-            entry = form.save(commit=False)
-            entry.maintained_by = request.user
-            entry.save()
-            messages.success(
-                request,
-                f'Holiday "{entry.holiday_info}" on {entry.calendar_date.strftime("%d-%m-%Y")} published successfully.'
-            )
-            return redirect(f'{request.path}?year={entry.calendar_date.year}&month={entry.calendar_date.month}')
-        messages.error(request, 'Please correct the errors in the Holiday form below.')
+    context = _build_calendar_context(
+        request,
+        include_manage_form=True,
+        form_override=holiday_form_override,
+    )
+    return render(request, 'calendar_management/overview.html', context)
 
+
+overview = calendar_overview
+
+
+@login_required
+def holidays_list(request):
+    """Redirect/alias to the main Academic Calendar view."""
+    context = _build_calendar_context(request, include_manage_form=(request.user.role == User.Role.HOD))
+    return render(request, 'calendar_management/holidays.html', context)
+
+
+@login_required
+def teaching_days_list(request):
+    """Teaching days are automatic; show the unified ASM Institution Academic Calendar."""
     context = _build_calendar_context(request, include_manage_form=(request.user.role == User.Role.HOD))
     return render(request, 'calendar_management/overview.html', context)
 
@@ -123,127 +560,139 @@ def calendar_overview(request):
 @login_required
 @role_required(User.Role.HOD)
 def create_calendar_date(request):
-    """Dedicated HOD view to add a holiday."""
-    user_dept = get_user_department(request.user)
-    form = HolidayForm(request.POST or None, user=request.user, hod_department=user_dept)
-    if request.method == 'POST':
-        if form.is_valid():
-            entry = form.save(commit=False)
-            entry.maintained_by = request.user
-            entry.save()
-            messages.success(
-                request,
-                f'Holiday "{entry.holiday_info}" ({entry.calendar_date.strftime("%d-%m-%Y")}) saved successfully.'
-            )
-            return redirect(f'/calendar/?year={entry.calendar_date.year}&month={entry.calendar_date.month}')
-        messages.error(request, 'Please correct the errors below.')
+    """HOD-only dedicated page to declare an institutional holiday."""
+    hod_dept = get_user_department(request.user)
+    form = HolidayForm(request.POST or None, user=request.user, hod_department=hod_dept)
+
+    if request.method == 'POST' and form.is_valid():
+        holiday = form.save(commit=False)
+        holiday.maintained_by = request.user
+        holiday.approval_status = AcademicCalendar.ApprovalStatus.APPROVED
+        holiday.is_verified = True
+        holiday.verification_source = holiday.verification_source or 'HOD Declared Institutional Holiday'
+        holiday.save()
+        record_calendar_audit(
+            entry=holiday,
+            actor=request.user,
+            action=AcademicCalendarAuditLog.Action.CREATE,
+            previous_value=None,
+            new_value=_serialize_entry_for_audit(holiday),
+            reason=holiday.description or '',
+        )
+        messages.success(
+            request,
+            f'Holiday "{get_holiday_display_name(holiday)}" on {holiday.calendar_date.strftime("%d-%m-%Y")} published successfully.'
+        )
+        return _redirect_to_calendar(request, holiday.calendar_date, default_route='calendar_management:overview')
 
     return render(request, 'calendar_management/create_date.html', {
+        'base_template': _get_role_base_template(request.user),
         'form': form,
-        'page_heading': 'Declare Institutional Holiday',
-        'active_section': 'calendar_add',
+        'page_heading': 'Declare Holiday',
+        'active_section': 'calendar',
     })
 
 
 @login_required
 @role_required(User.Role.HOD)
 def edit_holiday(request, pk):
-    """HOD view to edit an existing holiday (and preserve scope/duplicate rules)."""
-    entry = get_object_or_404(AcademicCalendar, pk=pk)
-    _assert_hod_can_manage_holiday(request.user, entry)
-
-    user_dept = get_user_department(request.user)
-    form = HolidayForm(
-        request.POST or None,
-        instance=entry,
-        user=request.user,
-        hod_department=user_dept,
-    )
-    if request.method == 'POST' and form.is_valid():
-        updated = form.save(commit=False)
-        updated.maintained_by = request.user
-        updated.save()
-        messages.success(
-            request,
-            f'Holiday "{updated.holiday_info}" ({updated.calendar_date.strftime("%d-%m-%Y")}) updated successfully.'
-        )
-        return redirect(f'/calendar/?year={updated.calendar_date.year}&month={updated.calendar_date.month}')
-
-    return render(request, 'calendar_management/edit_holiday.html', {
-        'form': form,
-        'entry': entry,
-        'page_heading': 'Edit Holiday',
-        'active_section': 'calendar_holidays',
-    })
+    """HOD-only holiday edit view."""
+    return handle_hod_edit_holiday(request, pk, cancel_url_name='calendar_management:overview')
 
 
 @login_required
-def holidays_list(request):
-    """Paginated list of declared Institutional Holidays visible to all authenticated roles."""
-    user_dept = None if request.user.is_superuser else get_user_department(request.user)
-    holidays_qs = get_holidays_queryset(department=user_dept)
-    paginator = Paginator(holidays_qs, 15)
-    page_obj = paginator.get_page(request.GET.get('page', 1))
-
-    return render(request, 'calendar_management/holidays.html', {
-        'entries': page_obj,
-        'page_obj': page_obj,
-        'total_count': paginator.count,
-        'is_hod_manager': request.user.role == User.Role.HOD,
-        'page_heading': 'Institutional Holidays',
-        'active_section': 'calendar_holidays',
-    })
+@role_required(User.Role.HOD)
+@require_POST
+def approve_holiday(request, pk):
+    """HOD-only action to approve a proposed festival/holiday onto the official calendar."""
+    return handle_hod_approve_holiday(request, pk, redirect_route='calendar_management:overview')
 
 
 @login_required
-def teaching_days_list(request):
-    """Redirects or renders current month calendar noting all non-holiday dates are Teaching Days."""
-    return redirect('calendar_management:overview')
+@role_required(User.Role.HOD)
+@require_POST
+def reject_holiday(request, pk):
+    """HOD-only action to reject/dismiss a proposed festival."""
+    return handle_hod_reject_holiday(request, pk, redirect_route='calendar_management:overview')
 
 
 @login_required
 @role_required(User.Role.HOD)
 def delete_calendar_date(request, pk):
-    """Deletes an existing holiday so that date automatically reverts to a Teaching Day."""
-    entry = get_object_or_404(AcademicCalendar, pk=pk)
-    _assert_hod_can_manage_holiday(request.user, entry)
+    """HOD-only holiday or Sunday working-day exception deletion."""
     if request.method == 'POST':
-        title = entry.holiday_info or entry.title or str(entry.calendar_date)
-        cal_date = entry.calendar_date or entry.start_date
-        entry.delete()
-        messages.success(
-            request,
-            f'Holiday "{title}" deleted. {cal_date.strftime("%d-%m-%Y") if cal_date else "That date"} is now a Teaching Day.'
-        )
-        if cal_date:
-            return redirect(f'/calendar/?year={cal_date.year}&month={cal_date.month}')
+        return handle_hod_delete_holiday(request, pk, redirect_route='calendar_management:overview')
     return redirect('calendar_management:overview')
 
 
 @login_required
+@role_required(User.Role.HOD)
+@require_POST
+def load_indian_festivals_view(request):
+    """HOD-only action to load verified Indian festival proposals for HOD review."""
+    return handle_hod_load_festivals(request, redirect_route='calendar_management:overview')
+
+
+@login_required
+@role_required(User.Role.HOD)
+@require_POST
+def declare_sunday_working_day(request):
+    """HOD-only action to declare an exceptional Sunday as a working day."""
+    response, sunday_form = handle_hod_sunday_working_day(
+        request, redirect_route='calendar_management:overview'
+    )
+    if response is not None:
+        return response
+    context = _build_calendar_context(
+        request,
+        include_manage_form=True,
+        sunday_form_override=sunday_form,
+    )
+    return render(request, 'calendar_management/overview.html', context)
+
+
+@login_required
+@require_GET
 def check_leave_dates_api(request):
     """
-    Lightweight authenticated endpoint used by Leave Application form to inspect
-    whether selected dates fall on Teaching Days or Official Holidays.
+    Lightweight JSON API returning Teaching Day / Sunday / Holiday breakdown for a date range.
+    Used dynamically on the Leave Application form.
     """
     raw_from = (request.GET.get('from_date') or '').strip()
     raw_to = (request.GET.get('to_date') or raw_from).strip()
-    if not raw_from:
-        return JsonResponse({'ok': False, 'error': 'from_date is required'}, status=400)
-    try:
-        from_d = datetime.date.fromisoformat(raw_from)
-        to_d = datetime.date.fromisoformat(raw_to)
-    except ValueError:
-        return JsonResponse({'ok': False, 'error': 'Invalid ISO date format (expected YYYY-MM-DD)'}, status=400)
+    from_date = _parse_iso_date(raw_from)
+    to_date = _parse_iso_date(raw_to)
 
-    if to_d < from_d:
-        return JsonResponse({'ok': False, 'error': 'End Date cannot be earlier than Start Date.'}, status=400)
-
-    # Cap range inspection to 90 days to guard against abusive URL params
-    if (to_d - from_d).days > 90:
-        return JsonResponse({'ok': False, 'error': 'Date range too large.'}, status=400)
+    if not from_date or not to_date:
+        return JsonResponse({'valid': False, 'error': 'Invalid date format.'}, status=400)
+    if to_date < from_date:
+        return JsonResponse({'valid': False, 'error': 'To Date cannot be before From Date.'}, status=400)
+    if (to_date - from_date).days > 90:
+        return JsonResponse({'valid': False, 'error': 'Selected range is too large.'}, status=400)
 
     dept = get_user_department(request.user)
-    info = inspect_date_range_calendar(from_d, to_d, department=dept)
-    info['ok'] = True
-    return JsonResponse(info)
+    summary = inspect_date_range_calendar(from_date, to_date, department=dept)
+    return JsonResponse({
+        'ok': True,
+        'total_calendar_days': summary['total_calendar_days'],
+        'teaching_days_count': summary['teaching_days_count'],
+        'holiday_days_count': summary['holiday_days_count'],
+        'has_holidays': summary['has_holidays'],
+        'holidays': summary['holidays'],
+        'days': [
+            {
+                'date_display': d['date_display'],
+                'iso_date': d['date'] if isinstance(d['date'], str) else d['date'].isoformat(),
+                'weekday': d['weekday'],
+                'is_sunday': d['is_sunday'],
+                'is_holiday': d['is_holiday'],
+                'is_teaching_day': d['is_teaching_day'],
+                'status_label': d['status_label'],
+                'primary_name': d['primary_name'],
+                'primary_category_label': d['primary_category_label'],
+                'description': d['description'],
+                'holiday_names': d['holiday_names'],
+            }
+            for d in summary['days']
+        ],
+    })

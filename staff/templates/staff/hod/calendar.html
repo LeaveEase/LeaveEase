@@ -5,8 +5,5 @@
 
 {% block content %}
 {% include "calendar_management/_monthly_calendar.html" %}
-
-{% with manage_post_url='staff:hod_calendar' edit_url_name='staff:hod_calendar_edit' delete_url_name='staff:hod_calendar_delete' %}
-    {% include "calendar_management/_manage_holidays.html" %}
-{% endwith %}
+{% include "calendar_management/_manage_holidays.html" %}
 {% endblock %}

@@ -243,15 +243,23 @@
             if (!data || !data.ok) return;
             var html = '<div style="font-weight:700; color:#0f2b4c; margin-bottom:6px;">ASM Academic Calendar Check (' + data.teaching_days_count + ' Teaching Day(s), ' + data.holiday_days_count + ' Holiday(s))</div>';
             if (data.has_holidays) {
-                var hList = data.holidays.map(function (h) {
-                    return h.date_display + ' (' + h.names_joined + ')';
-                }).join('; ');
-                html += '<div style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-weight:600;">&#9888; Holiday Warning: Selected dates include declared holiday(s): ' + hList + '.</div>';
+                var hItems = data.holidays.map(function (h) {
+                    var label = h.date_display + ' — ' + h.names_joined + ' (' + h.category_label + ')';
+                    if (h.description) {
+                        label += ': ' + h.description;
+                    }
+                    return '<li>' + label.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</li>';
+                }).join('');
+                html += '<div style="background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; padding:9px 12px; border-radius:6px; margin-bottom:8px;">'
+                    + '<div style="font-weight:700; margin-bottom:4px;">&#9888; Holiday / Sunday Warning: Selected dates include non-teaching day(s). Leave is still allowed if required:</div>'
+                    + '<ul style="margin:0; padding-left:18px; font-size:0.8rem;">' + hItems + '</ul>'
+                    + '</div>';
             }
             html += '<div style="display:flex; flex-wrap:wrap; gap:6px;">';
             (data.days || []).slice(0, 14).forEach(function (d) {
                 if (d.is_holiday) {
-                    html += '<span class="badge" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b;">' + d.date_display + ' &bull; HOLIDAY (' + d.holiday_names.join(', ') + ')</span>';
+                    var safeName = (d.primary_name || d.holiday_names.join(', ')).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    html += '<span class="badge" style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5;" title="' + (d.description || '').replace(/"/g, '&quot;') + '">' + d.date_display + ' &bull; HOLIDAY (' + safeName + ')</span>';
                 } else {
                     html += '<span class="badge badge--success">' + d.date_display + ' &bull; TEACHING DAY</span>';
                 }

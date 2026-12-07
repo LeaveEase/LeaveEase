@@ -1,4 +1,4 @@
-{% extends "calendar_management/base_calendar.html" %}
+{% extends base_template|default:"calendar_management/base_calendar.html" %}
 
 {% block title %}Official Holidays – ASM Institution Calendar{% endblock %}
 {% block page_title %}Official Institutional Holidays{% endblock %}
@@ -9,18 +9,18 @@
         <div>
             <h2 style="font-size: 1.25rem; font-weight: 700; margin: 0 0 4px 0;">Official Institutional Holidays</h2>
             <p style="color: var(--color-gray-500); font-size: 0.85rem; margin: 0;">
-                Declared holidays for ASM Institution. All other normal dates are automatically Teaching Days.
+                Approved institutional and festival holidays for ASM Institution. Sundays and Statutory National Holidays also apply automatically.
             </p>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
-            <span class="badge badge--success" style="font-size: 0.9rem; padding: 6px 14px;">{{ total_count }} Holiday(s)</span>
+            <span class="badge badge--success" style="font-size: 0.9rem; padding: 6px 14px;">{{ total_holidays_count }} Holiday(s)</span>
             <a href="{% url 'calendar_management:overview' %}" class="btn btn--outline btn--sm">&larr; Monthly Calendar</a>
         </div>
     </div>
 </div>
 
 <div class="card">
-    {% if entries %}
+    {% if holidays_page and holidays_page.object_list %}
     <div class="table-responsive">
         <table class="data-table">
             <thead>
@@ -28,26 +28,28 @@
                     <th>Date (DD-MM-YYYY)</th>
                     <th>Day</th>
                     <th>Holiday Name</th>
+                    <th>Category</th>
                     <th>Description</th>
                     <th>Scope</th>
                     <th>Published By</th>
-                    {% if is_hod_manager %}<th>Actions</th>{% endif %}
+                    {% if is_hod %}<th>Actions</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
-                {% for ev in entries %}
+                {% for ev in holidays_page %}
                 <tr>
                     <td><strong>{{ ev.calendar_date|default:ev.start_date|date:"d-m-Y" }}</strong></td>
                     <td>{{ ev.calendar_date|default:ev.start_date|date:"l" }}</td>
-                    <td><strong style="color: #92400e;">{{ ev.holiday_info|default:ev.title }}</strong></td>
+                    <td><strong style="color: {% if ev.department %}#5b21b6{% else %}#991b1b{% endif %};">{{ ev.holiday_info|default:ev.title }}</strong></td>
+                    <td>{{ ev.get_holiday_category_display }}</td>
                     <td>{{ ev.description|default:"Institutional Holiday" }}</td>
                     <td>{{ ev.department.code|default:"College-Wide" }}</td>
                     <td><small>{{ ev.maintained_by.get_full_name|default:ev.maintained_by.username }}</small></td>
-                    {% if is_hod_manager %}
+                    {% if is_hod %}
                     <td>
                         <div style="display: flex; gap: 6px;">
-                            <a href="{% url 'calendar_management:edit_holiday' ev.pk %}" class="btn btn--outline btn--sm">Edit</a>
-                            <form method="post" action="{% url 'calendar_management:delete_date' ev.pk %}" style="display: inline;" onsubmit="return confirm('Delete this holiday? The date will return to a Teaching Day.');">
+                            <a href="{% url edit_url_name ev.pk %}" class="btn btn--outline btn--sm">Edit</a>
+                            <form method="post" action="{% url delete_url_name ev.pk %}" style="display: inline;" onsubmit="return confirm('Delete this holiday? The date will return to a Teaching Day.');">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn--outline btn--sm" style="color: var(--color-danger); border-color: var(--color-danger);">Delete</button>
                             </form>
@@ -60,9 +62,7 @@
         </table>
     </div>
     {% else %}
-    <p style="text-align: center; color: var(--color-gray-500); padding: 30px 0;">
-        No holidays declared yet. Every date automatically appears as a Teaching Day.
-    </p>
+    <p style="color: var(--color-gray-500); margin: 0;">No holidays match the current filter.</p>
     {% endif %}
 </div>
 {% endblock %}

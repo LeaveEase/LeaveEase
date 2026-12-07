@@ -39,7 +39,17 @@ from django.utils import timezone
 from calendar_management.forms import HolidayForm
 from calendar_management.models import AcademicCalendar
 from calendar_management.services import get_holidays_queryset, get_user_department, inspect_date_range_calendar
-from calendar_management.views import _assert_hod_can_manage_holiday, _build_calendar_context
+from calendar_management.views import (
+    _assert_hod_can_manage_holiday,
+    _build_calendar_context,
+    handle_hod_approve_holiday,
+    handle_hod_create_holiday,
+    handle_hod_delete_holiday,
+    handle_hod_edit_holiday,
+    handle_hod_load_festivals,
+    handle_hod_reject_holiday,
+    handle_hod_sunday_working_day,
+)
 from leave_management.models import LeaveApplication, LeaveDocument, Approval
 from leave_management.services import (
     build_period_leave_report,
@@ -1987,31 +1997,41 @@ def hod_assign_staff(request):
     return render(request, 'staff/hod/assign_staff.html', context)
 
 
+def _apply_hod_calendar_url_names(context):
+    context['page_heading'] = 'ASM Institution Academic Calendar'
+    context['active_section'] = 'calendar'
+    context['manage_post_url'] = 'staff:hod_calendar'
+    context['edit_url_name'] = 'staff:hod_calendar_edit'
+    context['approve_url_name'] = 'staff:hod_calendar_approve'
+    context['reject_url_name'] = 'staff:hod_calendar_reject'
+    context['delete_url_name'] = 'staff:hod_calendar_delete'
+    context['load_festivals_url_name'] = 'staff:hod_calendar_load_festivals'
+    context['sunday_working_url_name'] = 'staff:hod_calendar_sunday_working'
+    return context
+
+
 @login_required
 @role_required(User.Role.HOD)
 def hod_calendar(request):
     """
-    HOD Section 7: ASM Institution Academic Calendar & Manage Holidays.
-    Normal dates are Teaching Days automatically; HOD declares, edits, or deletes Holidays.
+    HOD Section 7: ASM Institution Academic Calendar & Holiday Management.
+    Normal dates are Teaching Days automatically; Sundays are Weekly Holidays automatically;
+    HOD declares, approves, edits, or deletes Holidays and Sunday Working Day exceptions.
     """
-    hod_dept = get_user_department(request.user)
+    holiday_form_override = None
     if request.method == 'POST':
-        form = HolidayForm(request.POST, user=request.user, hod_department=hod_dept)
-        if form.is_valid():
-            holiday = form.save(commit=False)
-            holiday.maintained_by = request.user
-            holiday.save()
-            messages.success(
-                request,
-                f'Holiday "{holiday.holiday_info}" on {holiday.calendar_date.strftime("%d-%m-%Y")} published successfully.'
-            )
-            return redirect(f'{request.path}?year={holiday.calendar_date.year}&month={holiday.calendar_date.month}')
-        messages.error(request, 'Please correct the errors in the holiday form below.')
+        response, holiday_form_override = handle_hod_create_holiday(
+            request, redirect_route='staff:hod_calendar'
+        )
+        if response is not None:
+            return response
 
-    context = _build_calendar_context(request, include_manage_form=True)
-    context['page_heading'] = 'ASM Institution Academic Calendar'
-    context['active_section'] = 'calendar'
-    context['manage_post_url'] = 'staff:hod_calendar'
+    context = _build_calendar_context(
+        request,
+        include_manage_form=True,
+        form_override=holiday_form_override,
+    )
+    _apply_hod_calendar_url_names(context)
     return render(request, 'staff/hod/calendar.html', context)
 
 
@@ -2019,55 +2039,70 @@ def hod_calendar(request):
 @role_required(User.Role.HOD)
 def hod_calendar_edit(request, pk):
     """Edit an existing HOD-declared holiday within authorized scope."""
-    entry = get_object_or_404(AcademicCalendar, pk=pk)
-    _assert_hod_can_manage_holiday(request.user, entry)
-
-    hod_dept = get_user_department(request.user)
-    form = HolidayForm(
-        request.POST or None,
-        instance=entry,
-        user=request.user,
-        hod_department=hod_dept,
+    return handle_hod_edit_holiday(
+        request,
+        pk,
+        cancel_url_name='staff:hod_calendar',
+        base_template='staff/hod/base_hod.html',
     )
-    if request.method == 'POST' and form.is_valid():
-        updated = form.save(commit=False)
-        updated.maintained_by = request.user
-        updated.save()
-        messages.success(
-            request,
-            f'Holiday "{updated.holiday_info}" ({updated.calendar_date.strftime("%d-%m-%Y")}) updated successfully.'
-        )
-        return redirect(f'/staff/hod/calendar/?year={updated.calendar_date.year}&month={updated.calendar_date.month}')
 
-    return render(request, 'calendar_management/edit_holiday.html', {
-        'base_template': 'staff/hod/base_hod.html',
-        'cancel_url_name': 'staff:hod_calendar',
-        'form': form,
-        'entry': entry,
-        'page_heading': 'Edit Holiday',
-        'active_section': 'calendar',
-    })
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_calendar_approve(request, pk):
+    """Approve a proposed festival/holiday into the official ASM calendar."""
+    if request.method == 'POST':
+        return handle_hod_approve_holiday(request, pk, redirect_route='staff:hod_calendar')
+    return redirect('staff:hod_calendar')
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_calendar_reject(request, pk):
+    """Reject/dismiss a proposed festival from the HOD review queue."""
+    if request.method == 'POST':
+        return handle_hod_reject_holiday(request, pk, redirect_route='staff:hod_calendar')
+    return redirect('staff:hod_calendar')
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_calendar_load_festivals(request):
+    """Load verified Indian festival proposals for HOD review."""
+    if request.method == 'POST':
+        return handle_hod_load_festivals(request, redirect_route='staff:hod_calendar')
+    return redirect('staff:hod_calendar')
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_calendar_sunday_working(request):
+    """Declare an exceptional Sunday as an authorized Working Day with audit trail."""
+    if request.method == 'POST':
+        response, sunday_form = handle_hod_sunday_working_day(
+            request, redirect_route='staff:hod_calendar'
+        )
+        if response is not None:
+            return response
+        context = _build_calendar_context(
+            request,
+            include_manage_form=True,
+            sunday_form_override=sunday_form,
+        )
+        _apply_hod_calendar_url_names(context)
+        return render(request, 'staff/hod/calendar.html', context)
+    return redirect('staff:hod_calendar')
 
 
 @login_required
 @role_required(User.Role.HOD)
 def hod_calendar_delete(request, pk):
     """
-    Deletes an academic calendar holiday maintained by HOD.
-    Once removed, that date automatically becomes a Teaching Day again.
+    Deletes an academic calendar holiday or Sunday Working Day exception maintained by HOD.
+    Once removed, a date automatically reverts to Teaching Day (or Sunday Weekly Holiday).
     """
-    event = get_object_or_404(AcademicCalendar, pk=pk)
-    _assert_hod_can_manage_holiday(request.user, event)
     if request.method == 'POST':
-        title = event.holiday_info or event.title or str(event.calendar_date)
-        cal_date = event.calendar_date or event.start_date
-        event.delete()
-        messages.success(
-            request,
-            f'Holiday "{title}" deleted from academic calendar. That date is now a Teaching Day.'
-        )
-        if cal_date:
-            return redirect(f'/staff/hod/calendar/?year={cal_date.year}&month={cal_date.month}')
+        return handle_hod_delete_holiday(request, pk, redirect_route='staff:hod_calendar')
     return redirect('staff:hod_calendar')
 
 

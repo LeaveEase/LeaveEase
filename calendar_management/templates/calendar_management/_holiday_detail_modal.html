@@ -1,0 +1,55 @@
+<!-- Accessible Holiday / Date Detail Modal -->
+<div class="asm-cal-modal" id="asmCalDetailModal" role="dialog" aria-modal="true" aria-labelledby="asmModalTitle" hidden>
+    <div class="asm-cal-modal__backdrop" data-asm-modal-close></div>
+    <div class="asm-cal-modal__dialog">
+        <div class="asm-cal-modal__header" id="asmModalHeader">
+            <div>
+                <h3 class="asm-cal-modal__title" id="asmModalTitle">Date Details</h3>
+                <small id="asmModalSubtitle" style="color: rgba(255,255,255,0.85); font-size: 0.78rem;"></small>
+            </div>
+            <button type="button" class="asm-cal-modal__close" aria-label="Close modal" data-asm-modal-close>&times;</button>
+        </div>
+        <div class="asm-cal-modal__body">
+            <div class="asm-cal-modal__grid">
+                <span class="asm-cal-modal__label">Holiday / Status</span>
+                <span class="asm-cal-modal__value" id="asmModalName">—</span>
+
+                <span class="asm-cal-modal__label">Complete Date</span>
+                <span class="asm-cal-modal__value" id="asmModalDate">—</span>
+
+                <span class="asm-cal-modal__label">Day of Week</span>
+                <span class="asm-cal-modal__value" id="asmModalWeekday">—</span>
+
+                <span class="asm-cal-modal__label">Category</span>
+                <span class="asm-cal-modal__value" id="asmModalCategory">—</span>
+
+                <span class="asm-cal-modal__label">Applicable Scope</span>
+                <span class="asm-cal-modal__value" id="asmModalScope">—</span>
+
+                <span class="asm-cal-modal__label">Approval Status</span>
+                <span class="asm-cal-modal__value" id="asmModalApproval">—</span>
+
+                <span class="asm-cal-modal__label">Published By</span>
+                <span class="asm-cal-modal__value" id="asmModalPublisher">—</span>
+            </div>
+
+            <div style="margin-top: 14px; padding: 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0;">
+                <div style="font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;">
+                    Description
+                </div>
+                <p id="asmModalDescription" style="margin: 0; font-size: 0.85rem; color: #1e293b; line-height: 1.45;">—</p>
+            </div>
+
+            <div id="asmModalExtraHolidays" style="margin-top: 12px; display: none;">
+                <div style="font-size: 0.75rem; font-weight: 700; color: #991b1b; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px;">
+                    All Observances on This Date
+                </div>
+                <ul id="asmModalExtraList" style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: #334155;"></ul>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;">
+                <button type="button" class="btn btn--primary btn--sm" data-asm-modal-close>Close</button>
+            </div>
+        </div>
+    </div>
+</div>

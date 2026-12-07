@@ -3,12 +3,18 @@ calendar_management/services.py
 ===============================
 Shared ASM Institution Academic Calendar & Leave Date Window service.
 
-Rules:
-- Every normal date is automatically a TEACHING DAY by default.
-- Only HOD-declared HOLIDAY records (`is_holiday=True`, `day_type='HOLIDAY'`,
-  or `event_type='HOLIDAY'`) override a date to HOLIDAY.
-- Reuses existing `calendar_management_academiccalendar` table without duplicating
-  tables or removing historical records.
+Core Rules:
+- Every Sunday is dynamically treated as an OFFICIAL WEEKLY HOLIDAY
+  (`Sunday – Weekly Holiday`), without storing 52 Sunday rows per year.
+- Only the HOD can authorize an exceptional Sunday Working Day with a reason
+  and full audit log.
+- Fixed National Holidays (26 Jan, 15 Aug, 2 Oct) appear with exact dates
+  across every year unless overridden/edited by the HOD.
+- Only HOD-approved records (`approval_status='APPROVED'`) become official
+  holidays; `PROPOSED` / `REJECTED` festival entries stay hidden from the
+  official calendar and Leave warnings until approved by the HOD.
+- Overlapping holidays (e.g. a festival falling on Sunday) are merged per date
+  for summary/Upcoming Holidays counting so dates are never double-counted.
 """
 
 from __future__ import annotations
@@ -17,13 +23,44 @@ import calendar
 from datetime import date, timedelta
 from typing import Optional
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from calendar_management.models import AcademicCalendar
+from calendar_management.indian_holidays import (
+    VERIFIED_FESTIVAL_YEARS,
+    get_national_holidays_for_year,
+    get_verified_indian_festivals_for_year,
+)
+from calendar_management.models import AcademicCalendar, AcademicCalendarAuditLog
 
 
 MONTH_CHOICES = [(m, calendar.month_name[m]) for m in range(1, 13)]
+
+HOLIDAY_CATEGORY_FILTERS = [
+    ('ALL', 'All Holidays'),
+    ('WEEKLY', 'Weekly Holidays (Sundays)'),
+    ('NATIONAL', 'National Holidays'),
+    ('FESTIVAL', 'Festival Holidays'),
+    ('INSTITUTIONAL', 'Institutional Holidays'),
+    ('DEPARTMENT', 'Department Holidays'),
+]
+
+CATEGORY_LABELS = {
+    'WEEKLY': 'Weekly Holiday',
+    'NATIONAL': 'National Holiday',
+    'FESTIVAL': 'Festival Holiday',
+    'INSTITUTIONAL': 'Institutional Holiday',
+    'DEPARTMENT': 'Department Holiday',
+    'SUNDAY_OVERRIDE': 'Authorized Sunday Working Day',
+}
+
+
+def get_current_academic_year_label(ref_date: Optional[date] = None) -> str:
+    """Computes ASM academic year label using June-May institutional cycle (e.g. 2026-2027)."""
+    d = ref_date or timezone.localdate()
+    start_year = d.year if d.month >= 6 else d.year - 1
+    return f'{start_year}-{start_year + 1}'
 
 
 def get_allowed_leave_date_bounds(today: Optional[date] = None) -> tuple[date, date]:
@@ -31,7 +68,6 @@ def get_allowed_leave_date_bounds(today: Optional[date] = None) -> tuple[date, d
     Returns dynamic inclusive (min_date, max_date) allowed for student leave applications:
     - min_date: today's date
     - max_date: last calendar day of the next calendar month
-    Handles December -> January rollover and leap-year February automatically.
     """
     ref = today or timezone.localdate()
     next_month = 1 if ref.month == 12 else ref.month + 1
@@ -60,7 +96,7 @@ def parse_calendar_month_year(raw_month, raw_year, *, default_date: Optional[dat
 
 
 def get_user_department(user):
-    """Safely resolves department from StaffProfile or StudentProfile without raising RelatedObjectDoesNotExist."""
+    """Safely resolves department from StaffProfile or StudentProfile."""
     if not user or not getattr(user, 'pk', None):
         return None
     if hasattr(user, 'staff_profile'):
@@ -80,20 +116,8 @@ def get_user_department(user):
     return None
 
 
-def get_holidays_queryset(department=None):
-    """
-    Returns official HOLIDAY records from AcademicCalendar, scoped to College-Wide
-    plus the specified department when provided.
-    """
-    qs = AcademicCalendar.objects.filter(
-        Q(is_holiday=True)
-        | Q(day_type=AcademicCalendar.DayType.HOLIDAY)
-        | Q(event_type=AcademicCalendar.DayType.HOLIDAY)
-    ).select_related('department', 'maintained_by')
-
-    if department is not None:
-        qs = qs.filter(Q(department=department) | Q(department__isnull=True))
-    return qs.order_by('calendar_date', 'start_date', 'id')
+def get_holiday_display_name(entry: AcademicCalendar) -> str:
+    return (entry.holiday_info or entry.title or 'Official Holiday').strip()
 
 
 def _holiday_covers_bounds(entry: AcademicCalendar) -> tuple[Optional[date], Optional[date]]:
@@ -104,24 +128,365 @@ def _holiday_covers_bounds(entry: AcademicCalendar) -> tuple[Optional[date], Opt
     return start_d, end_d
 
 
-def get_holiday_display_name(entry: AcademicCalendar) -> str:
-    return (entry.holiday_info or entry.title or 'Official Holiday').strip()
-
-
-def _holidays_for_window(start_d: date, end_d: date, *, department=None) -> list[AcademicCalendar]:
-    """Fetches official holiday records overlapping [start_d, end_d] in a single query."""
-    qs = get_holidays_queryset(department=department).filter(
-        Q(calendar_date__range=(start_d, end_d))
-        | Q(start_date__lte=end_d, end_date__gte=start_d)
-        | Q(start_date__range=(start_d, end_d), end_date__isnull=True)
-    )
-    return list(qs.distinct())
-
-
-def build_month_calendar_grid(year: int, month: int, *, department=None, today: Optional[date] = None) -> dict:
+def get_holidays_queryset(department=None, *, include_unapproved: bool = False):
     """
-    Builds a Monday-to-Sunday monthly calendar structure for ASM Institution.
-    Every date defaults to TEACHING DAY unless an official HOD Holiday exists.
+    Returns AcademicCalendar holiday entries scoped to College-Wide + `department`.
+    By default returns ONLY HOD-approved official holidays (`approval_status='APPROVED'`).
+    """
+    qs = AcademicCalendar.objects.filter(
+        Q(is_holiday=True)
+        | Q(day_type=AcademicCalendar.DayType.HOLIDAY)
+        | Q(event_type=AcademicCalendar.DayType.HOLIDAY)
+    ).select_related('department', 'maintained_by')
+
+    if not include_unapproved:
+        qs = qs.filter(approval_status=AcademicCalendar.ApprovalStatus.APPROVED)
+
+    if department is not None:
+        qs = qs.filter(Q(department=department) | Q(department__isnull=True))
+    return qs.order_by('calendar_date', 'start_date', 'id')
+
+
+def get_sunday_overrides_queryset(department=None):
+    """Returns HOD-approved Sunday working day exceptions."""
+    qs = AcademicCalendar.objects.filter(
+        holiday_category=AcademicCalendar.HolidayCategory.SUNDAY_OVERRIDE,
+        approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
+        is_teaching_day=True,
+    ).select_related('department', 'maintained_by')
+    if department is not None:
+        qs = qs.filter(Q(department=department) | Q(department__isnull=True))
+    return qs.order_by('calendar_date', 'start_date', 'id')
+
+
+def _serialize_entry_for_audit(entry: AcademicCalendar | None) -> dict:
+    if not entry:
+        return {}
+    cal_d = entry.calendar_date or entry.start_date
+    return {
+        'date': cal_d.isoformat() if cal_d else None,
+        'name': get_holiday_display_name(entry),
+        'category': entry.holiday_category,
+        'approval_status': entry.approval_status,
+        'department': entry.department.code if entry.department else 'College-Wide',
+        'description': entry.description or '',
+    }
+
+
+def record_calendar_audit(
+    *,
+    entry: AcademicCalendar | None,
+    actor,
+    action: str,
+    previous_value: Optional[dict] = None,
+    new_value: Optional[dict] = None,
+    reason: str = '',
+    title_snapshot: str = '',
+    date_snapshot: Optional[date] = None,
+) -> AcademicCalendarAuditLog:
+    """Writes an immutable HOD modification record into AcademicCalendarAuditLog."""
+    snap_title = title_snapshot or (get_holiday_display_name(entry) if entry else 'Calendar Action')
+    snap_date = date_snapshot or ((entry.calendar_date or entry.start_date) if entry else None)
+    return AcademicCalendarAuditLog.objects.create(
+        calendar_entry=entry if (entry and entry.pk) else None,
+        entry_title_snapshot=snap_title[:200],
+        entry_date_snapshot=snap_date,
+        actor=actor,
+        action=action,
+        previous_value=previous_value or {},
+        new_value=new_value or {},
+        reason=(reason or '').strip(),
+    )
+
+
+def load_indian_festival_proposals(year: int, actor, *, department=None) -> dict:
+    """
+    Loads verified regional Indian festival dates for `year` as `PROPOSED`
+    entries awaiting HOD review. Never auto-publishes unverified or unapproved dates.
+    """
+    festivals = get_verified_indian_festivals_for_year(year)
+    if not festivals:
+        return {
+            'verified_year': False,
+            'created_count': 0,
+            'skipped_count': 0,
+            'supported_years': VERIFIED_FESTIVAL_YEARS,
+        }
+
+    existing_dates = set(
+        AcademicCalendar.objects.filter(
+            Q(calendar_date__year=year) | Q(start_date__year=year)
+        ).filter(
+            Q(is_holiday=True)
+            | Q(day_type=AcademicCalendar.DayType.HOLIDAY)
+            | Q(event_type=AcademicCalendar.DayType.HOLIDAY)
+        ).filter(
+            Q(department=department) | Q(department__isnull=True)
+        ).values_list('calendar_date', 'holiday_info')
+    )
+    existing_date_only = {d for d, _ in existing_dates if d}
+
+    created_count = 0
+    skipped_count = 0
+    with transaction.atomic():
+        for spec in festivals:
+            d = spec['date']
+            if d in existing_date_only:
+                skipped_count += 1
+                continue
+            entry = AcademicCalendar.objects.create(
+                calendar_date=d,
+                start_date=d,
+                end_date=d,
+                day_type=AcademicCalendar.DayType.HOLIDAY,
+                event_type=AcademicCalendar.DayType.HOLIDAY,
+                holiday_category=AcademicCalendar.HolidayCategory.FESTIVAL,
+                approval_status=AcademicCalendar.ApprovalStatus.PROPOSED,
+                applicable_year=year,
+                verification_source=spec['verification_source'],
+                is_verified=True,
+                title=spec['name'],
+                holiday_info=spec['name'],
+                description=spec['description'],
+                department=department,
+                maintained_by=actor,
+            )
+            existing_date_only.add(d)
+            created_count += 1
+
+        if created_count > 0:
+            record_calendar_audit(
+                entry=None,
+                actor=actor,
+                action=AcademicCalendarAuditLog.Action.IMPORT_PROPOSALS,
+                new_value={'year': year, 'created_proposals': created_count},
+                reason=f'Loaded {created_count} verified Indian festival proposal(s) for {year}.',
+                title_snapshot=f'Indian Festival Proposals ({year})',
+                date_snapshot=date(year, 1, 1),
+            )
+
+    return {
+        'verified_year': True,
+        'created_count': created_count,
+        'skipped_count': skipped_count,
+        'supported_years': VERIFIED_FESTIVAL_YEARS,
+    }
+
+
+def _resolve_date_entries_for_window(
+    start_d: date,
+    end_d: date,
+    *,
+    department=None,
+    category_filter: str = 'ALL',
+) -> dict[date, dict]:
+    """
+    Computes exact calendar metadata for every date in [start_d, end_d] in at most
+    2 tiny SQL queries (approved holidays + Sunday working-day overrides).
+    """
+    cat_filter = (category_filter or 'ALL').strip().upper()
+
+    approved_holidays = list(
+        get_holidays_queryset(department=department, include_unapproved=False).filter(
+            Q(calendar_date__range=(start_d, end_d))
+            | Q(start_date__lte=end_d, end_date__gte=start_d)
+            | Q(start_date__range=(start_d, end_d), end_date__isnull=True)
+        ).distinct()
+    )
+    sunday_overrides = {
+        (e.calendar_date or e.start_date): e
+        for e in get_sunday_overrides_queryset(department=department).filter(
+            Q(calendar_date__range=(start_d, end_d)) | Q(start_date__range=(start_d, end_d))
+        )
+        if (e.calendar_date or e.start_date) is not None
+    }
+
+    db_holidays_by_date: dict[date, list[AcademicCalendar]] = {}
+    for entry in approved_holidays:
+        h_start, h_end = _holiday_covers_bounds(entry)
+        if not h_start:
+            continue
+        cur = max(h_start, start_d)
+        stop = min(h_end or h_start, end_d)
+        while cur <= stop:
+            db_holidays_by_date.setdefault(cur, []).append(entry)
+            cur += timedelta(days=1)
+
+    national_by_date: dict[date, dict] = {}
+    for yr in range(start_d.year, end_d.year + 1):
+        for nat in get_national_holidays_for_year(yr):
+            if start_d <= nat['date'] <= end_d:
+                national_by_date[nat['date']] = nat
+
+    resolved: dict[date, dict] = {}
+    cur = start_d
+    while cur <= end_d:
+        all_items: list[dict] = []
+        override_entry = sunday_overrides.get(cur) if cur.weekday() == 6 else None
+
+        # 1. Dynamic Sunday Weekly Holiday (unless HOD declared authorized Sunday working day)
+        if cur.weekday() == 6 and override_entry is None:
+            all_items.append({
+                'id': None,
+                'name': 'Sunday – Weekly Holiday',
+                'short_name': 'Sunday – Weekly Holiday',
+                'category': 'WEEKLY',
+                'category_label': CATEGORY_LABELS['WEEKLY'],
+                'description': 'Regular weekly non-teaching day as per the ASM Institution academic calendar.',
+                'scope_label': 'College-Wide',
+                'department_id': None,
+                'approval_status_label': 'Official Weekly Holiday',
+                'published_by': 'ASM Academic Calendar System',
+                'verification_source': 'Recurring Weekly Schedule (Sunday)',
+                'is_sunday_weekly': True,
+            })
+
+        # 2. Statutory Fixed National Holidays (auto-recognized; avoid duplicate if HOD saved same date as NATIONAL)
+        db_entries = db_holidays_by_date.get(cur, [])
+        db_national_names = {
+            get_holiday_display_name(e).lower()
+            for e in db_entries
+            if e.holiday_category == AcademicCalendar.HolidayCategory.NATIONAL
+        }
+        nat_spec = national_by_date.get(cur)
+        if nat_spec and nat_spec['name'].lower() not in db_national_names:
+            all_items.append({
+                'id': None,
+                'name': nat_spec['name'],
+                'short_name': nat_spec['name'],
+                'category': 'NATIONAL',
+                'category_label': CATEGORY_LABELS['NATIONAL'],
+                'description': nat_spec['description'],
+                'scope_label': 'College-Wide',
+                'department_id': None,
+                'approval_status_label': 'Official National Holiday',
+                'published_by': 'Statutory National Holiday (Govt. of India)',
+                'verification_source': nat_spec['verification_source'],
+                'is_sunday_weekly': False,
+            })
+
+        # 3. HOD-Approved Institutional / Festival / Department / National DB Holidays
+        for entry in db_entries:
+            h_name = get_holiday_display_name(entry)
+            cat_code = entry.holiday_category or ('DEPARTMENT' if entry.department_id else 'INSTITUTIONAL')
+            if entry.department_id and cat_code == 'INSTITUTIONAL':
+                cat_code = 'DEPARTMENT'
+            all_items.append({
+                'id': entry.pk,
+                'name': h_name,
+                'short_name': h_name,
+                'category': cat_code,
+                'category_label': CATEGORY_LABELS.get(cat_code, 'Institutional Holiday'),
+                'description': (entry.description or '').strip() or f'{h_name} – Official holiday declared by HOD.',
+                'scope_label': f'Department: {entry.department.code}' if entry.department else 'College-Wide',
+                'department_id': entry.department_id,
+                'approval_status_label': 'HOD Approved (Official)',
+                'published_by': (
+                    entry.maintained_by.get_full_name() or entry.maintained_by.username
+                    if entry.maintained_by else 'Head of Department (HOD)'
+                ),
+                'verification_source': entry.verification_source or 'HOD Approved Institutional Entry',
+                'is_sunday_weekly': False,
+            })
+
+        if cat_filter and cat_filter != 'ALL':
+            visible_items = [item for item in all_items if item['category'] == cat_filter]
+        else:
+            visible_items = all_items
+
+        is_holiday_official = bool(all_items)
+        is_sunday_working = override_entry is not None
+        has_dept_holiday = any(item['category'] == 'DEPARTMENT' for item in visible_items)
+        has_sunday = any(item['category'] == 'WEEKLY' for item in visible_items)
+
+        # Deduplicated human summary when Sunday overlaps another holiday
+        non_weekly = [i for i in visible_items if not i['is_sunday_weekly']]
+        if is_sunday_working:
+            primary_name = get_holiday_display_name(override_entry)
+            status_label = 'SUNDAY WORKING DAY'
+            primary_category = 'SUNDAY_OVERRIDE'
+            primary_category_label = CATEGORY_LABELS['SUNDAY_OVERRIDE']
+            combined_description = override_entry.description or 'Authorized Sunday Working Day declared by HOD.'
+            scope_label = f'Department: {override_entry.department.code}' if override_entry.department else 'College-Wide'
+            approval_label = 'HOD Authorized Working Day'
+            published_by = override_entry.maintained_by.get_full_name() or override_entry.maintained_by.username
+        elif visible_items:
+            if len(visible_items) > 1 and has_sunday and non_weekly:
+                primary_name = f"Sunday & {', '.join(i['name'] for i in non_weekly)}"
+            else:
+                primary_name = ', '.join(i['name'] for i in visible_items)
+            first_item = non_weekly[0] if non_weekly else visible_items[0]
+            status_label = 'HOLIDAY'
+            primary_category = first_item['category']
+            primary_category_label = first_item['category_label']
+            combined_description = ' | '.join(i['description'] for i in visible_items)
+            scope_label = first_item['scope_label']
+            approval_label = first_item['approval_status_label']
+            published_by = first_item['published_by']
+        else:
+            primary_name = 'Teaching Day'
+            status_label = 'TEACHING DAY'
+            primary_category = 'TEACHING'
+            primary_category_label = 'Teaching Day'
+            combined_description = 'Regular academic instruction and teaching day as per the ASM Institution schedule.'
+            scope_label = 'College-Wide'
+            approval_label = 'Default Working Day'
+            published_by = 'ASM Academic Calendar System'
+
+        if has_dept_holiday:
+            css_variant = 'department'
+        elif visible_items and has_sunday:
+            css_variant = 'sunday'
+        elif visible_items:
+            css_variant = 'holiday'
+        elif is_sunday_working:
+            css_variant = 'sunday-working'
+        else:
+            css_variant = 'teaching'
+
+        resolved[cur] = {
+            'date': cur,
+            'date_iso': cur.isoformat(),
+            'date_display': cur.strftime('%d-%m-%Y'),
+            'long_date_display': cur.strftime('%d %B %Y'),
+            'weekday': cur.strftime('%A'),
+            'day_num': cur.day,
+            'is_sunday': cur.weekday() == 6,
+            'is_sunday_working': is_sunday_working,
+            'is_holiday': is_holiday_official,
+            'is_visible_holiday': bool(visible_items),
+            'is_teaching_day': not is_holiday_official,
+            'has_department_holiday': has_dept_holiday,
+            'status_label': status_label,
+            'css_variant': css_variant,
+            'holidays': visible_items,
+            'all_official_holidays': all_items,
+            'primary_name': primary_name,
+            'primary_category': primary_category,
+            'primary_category_label': primary_category_label,
+            'description': combined_description,
+            'scope_label': scope_label,
+            'approval_status_label': approval_label,
+            'published_by': published_by,
+        }
+        cur += timedelta(days=1)
+
+    return resolved
+
+
+def build_month_calendar_grid(
+    year: int,
+    month: int,
+    *,
+    department=None,
+    today: Optional[date] = None,
+    selected_date: Optional[date] = None,
+    category_filter: str = 'ALL',
+) -> dict:
+    """
+    Builds a Monday-to-Sunday monthly calendar structure for ASM Institution
+    with automatic Sunday holidays, national/institutional/department holidays,
+    Today highlighting, and click-to-inspect detail payloads.
     """
     today = today or timezone.localdate()
     cal = calendar.Calendar(firstweekday=calendar.MONDAY)
@@ -132,55 +497,31 @@ def build_month_calendar_grid(year: int, month: int, *, department=None, today: 
     first_of_month = date(year, month, 1)
     last_of_month = date(year, month, calendar.monthrange(year, month)[1])
 
-    holiday_records = _holidays_for_window(grid_start, grid_end, department=department)
-
-    holidays_by_date: dict[date, list[dict]] = {}
-    for entry in holiday_records:
-        h_start, h_end = _holiday_covers_bounds(entry)
-        if not h_start:
-            continue
-        cur = max(h_start, grid_start)
-        stop = min(h_end or h_start, grid_end)
-        h_name = get_holiday_display_name(entry)
-        scope_label = entry.department.code if entry.department else 'College-Wide'
-        while cur <= stop:
-            holidays_by_date.setdefault(cur, []).append({
-                'id': entry.pk,
-                'name': h_name,
-                'description': entry.description,
-                'scope_label': scope_label,
-                'department_id': entry.department_id,
-            })
-            cur += timedelta(days=1)
+    resolved_map = _resolve_date_entries_for_window(
+        grid_start, grid_end, department=department, category_filter=category_filter
+    )
 
     weeks = []
     teaching_days_in_month = 0
     holiday_days_in_month = 0
+    sunday_holidays_in_month = 0
 
     for week_dates in raw_weeks:
         row = []
         for d in week_dates:
+            meta = dict(resolved_map[d])
             in_month = (d.month == month and d.year == year)
-            day_holidays = holidays_by_date.get(d, [])
-            is_holiday = bool(day_holidays)
-            is_teaching = not is_holiday
+            meta['in_month'] = in_month
+            meta['is_today'] = (d == today)
+            meta['is_selected'] = (selected_date is not None and d == selected_date)
             if in_month:
-                if is_holiday:
+                if meta['is_holiday']:
                     holiday_days_in_month += 1
+                    if meta['is_sunday'] and not meta['is_sunday_working']:
+                        sunday_holidays_in_month += 1
                 else:
                     teaching_days_in_month += 1
-            row.append({
-                'date': d,
-                'date_iso': d.isoformat(),
-                'date_display': d.strftime('%d-%m-%Y'),
-                'day_num': d.day,
-                'in_month': in_month,
-                'is_today': d == today,
-                'is_holiday': is_holiday,
-                'is_teaching_day': is_teaching,
-                'status_label': 'HOLIDAY' if is_holiday else 'TEACHING DAY',
-                'holidays': day_holidays,
-            })
+            row.append(meta)
         weeks.append(row)
 
     prev_month = 12 if month == 1 else month - 1
@@ -193,6 +534,7 @@ def build_month_calendar_grid(year: int, month: int, *, department=None, today: 
         'month': month,
         'month_name': first_of_month.strftime('%B'),
         'month_year_label': first_of_month.strftime('%B %Y'),
+        'academic_year_label': get_current_academic_year_label(first_of_month),
         'first_of_month': first_of_month,
         'last_of_month': last_of_month,
         'today': today,
@@ -206,13 +548,138 @@ def build_month_calendar_grid(year: int, month: int, *, department=None, today: 
         'weeks': weeks,
         'teaching_days_count': teaching_days_in_month,
         'holidays_count': holiday_days_in_month,
+        'sundays_count': sunday_holidays_in_month,
     }
+
+
+def build_year_calendar_overview(
+    year: int,
+    *,
+    department=None,
+    today: Optional[date] = None,
+    category_filter: str = 'ALL',
+) -> dict:
+    """
+    Builds a 12-month Year View grid for `year` in ONE resolution pass over Jan 1..Dec 31.
+    """
+    today = today or timezone.localdate()
+    year_start = date(year, 1, 1)
+    year_end = date(year, 12, 31)
+    resolved_map = _resolve_date_entries_for_window(
+        year_start, year_end, department=department, category_filter=category_filter
+    )
+
+    cal = calendar.Calendar(firstweekday=calendar.MONDAY)
+    months = []
+    total_holidays = 0
+    total_teaching = 0
+
+    for m in range(1, 13):
+        raw_weeks = cal.monthdatescalendar(year, m)
+        month_holidays = 0
+        month_teaching = 0
+        weeks = []
+        for week_dates in raw_weeks:
+            w_cells = []
+            for d in week_dates:
+                in_month = (d.month == m and d.year == year)
+                if in_month:
+                    meta = resolved_map[d]
+                    if meta['is_holiday']:
+                        month_holidays += 1
+                    else:
+                        month_teaching += 1
+                    w_cells.append({
+                        'day_num': d.day,
+                        'in_month': True,
+                        'is_today': d == today,
+                        'is_visible_holiday': meta['is_visible_holiday'],
+                        'css_variant': meta['css_variant'],
+                        'tooltip': f"{meta['date_display']}: {meta['primary_name']}",
+                    })
+                else:
+                    w_cells.append({'day_num': '', 'in_month': False})
+            weeks.append(w_cells)
+
+        total_holidays += month_holidays
+        total_teaching += month_teaching
+        months.append({
+            'year': year,
+            'month': m,
+            'name': date(year, m, 1).strftime('%B'),
+            'short_name': date(year, m, 1).strftime('%b'),
+            'weeks': weeks,
+            'holidays_count': month_holidays,
+            'teaching_days_count': month_teaching,
+        })
+
+    return {
+        'year': year,
+        'prev_year': year - 1,
+        'next_year': year + 1,
+        'months': months,
+        'total_holidays': total_holidays,
+        'total_teaching': total_teaching,
+        'weekday_short': ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+    }
+
+
+def get_upcoming_holidays(
+    *,
+    today: Optional[date] = None,
+    department=None,
+    limit: int = 5,
+    category_filter: str = 'ALL',
+) -> list[dict]:
+    """
+    Returns the next `limit` upcoming official holiday dates starting from `today`,
+    deduplicated per date so overlapping Sunday + festival dates count only once.
+    """
+    ref = today or timezone.localdate()
+    resolved_map = _resolve_date_entries_for_window(
+        ref,
+        ref + timedelta(days=365),
+        department=department,
+        category_filter=category_filter,
+    )
+    upcoming = []
+    for offset in range(366):
+        d = ref + timedelta(days=offset)
+        meta = resolved_map[d]
+        if meta['is_visible_holiday']:
+            upcoming.append(meta)
+            if len(upcoming) >= limit:
+                break
+    return upcoming
+
+
+def get_year_holiday_list(
+    year: int,
+    *,
+    department=None,
+    category_filter: str = 'ALL',
+) -> list[dict]:
+    """Returns chronological deduplicated holiday dates across the entire selected year."""
+    start_d = date(year, 1, 1)
+    end_d = date(year, 12, 31)
+    resolved_map = _resolve_date_entries_for_window(
+        start_d, end_d, department=department, category_filter=category_filter
+    )
+    items = []
+    cur = start_d
+    while cur <= end_d:
+        meta = resolved_map[cur]
+        if meta['is_visible_holiday'] or meta['is_sunday_working']:
+            items.append(meta)
+        cur += timedelta(days=1)
+    return items
 
 
 def inspect_date_range_calendar(from_date: date, to_date: date, *, department=None) -> dict:
     """
     Inspects every date in [from_date, to_date] against official ASM Academic Calendar
-    holidays so leave forms and reviews clearly distinguish Teaching Days vs Holidays.
+    holidays (including automatic Sunday Weekly Holidays, National Holidays, and
+    HOD-approved Institutional/Festival/Department holidays).
     """
     if not from_date or not to_date or to_date < from_date:
         return {
@@ -225,23 +692,9 @@ def inspect_date_range_calendar(from_date: date, to_date: date, *, department=No
             'all_holidays': False,
         }
 
-    holiday_records = _holidays_for_window(from_date, to_date, department=department)
-    holidays_by_date: dict[date, list[dict]] = {}
-    for entry in holiday_records:
-        h_start, h_end = _holiday_covers_bounds(entry)
-        if not h_start:
-            continue
-        cur = max(h_start, from_date)
-        stop = min(h_end or h_start, to_date)
-        h_name = get_holiday_display_name(entry)
-        scope_label = entry.department.code if entry.department else 'College-Wide'
-        while cur <= stop:
-            holidays_by_date.setdefault(cur, []).append({
-                'name': h_name,
-                'description': entry.description,
-                'scope_label': scope_label,
-            })
-            cur += timedelta(days=1)
+    resolved_map = _resolve_date_entries_for_window(
+        from_date, to_date, department=department, category_filter='ALL'
+    )
 
     days = []
     holidays_summary = []
@@ -250,26 +703,34 @@ def inspect_date_range_calendar(from_date: date, to_date: date, *, department=No
 
     cur = from_date
     while cur <= to_date:
-        day_holidays = holidays_by_date.get(cur, [])
-        is_holiday = bool(day_holidays)
-        if is_holiday:
+        meta = resolved_map[cur]
+        is_hol = meta['is_holiday']
+        if is_hol:
             holiday_count += 1
             holidays_summary.append({
-                'date_display': cur.strftime('%d-%m-%Y'),
-                'weekday': cur.strftime('%A'),
-                'names': [h['name'] for h in day_holidays],
-                'names_joined': ', '.join(h['name'] for h in day_holidays),
+                'date_display': meta['date_display'],
+                'weekday': meta['weekday'],
+                'names': [h['name'] for h in meta['holidays']],
+                'names_joined': meta['primary_name'],
+                'category_label': meta['primary_category_label'],
+                'description': meta['description'],
+                'is_sunday': meta['is_sunday'],
             })
         else:
             teaching_count += 1
+
         days.append({
-            'date': cur.isoformat(),
-            'date_display': cur.strftime('%d-%m-%Y'),
-            'weekday': cur.strftime('%A'),
-            'is_holiday': is_holiday,
-            'is_teaching_day': not is_holiday,
-            'status_label': 'HOLIDAY' if is_holiday else 'TEACHING DAY',
-            'holiday_names': [h['name'] for h in day_holidays],
+            'date': meta['date_iso'],
+            'date_display': meta['date_display'],
+            'weekday': meta['weekday'],
+            'is_sunday': meta['is_sunday'],
+            'is_holiday': is_hol,
+            'is_teaching_day': not is_hol,
+            'status_label': meta['status_label'],
+            'holiday_names': [h['name'] for h in meta['holidays']],
+            'primary_name': meta['primary_name'],
+            'primary_category_label': meta['primary_category_label'],
+            'description': meta['description'],
         })
         cur += timedelta(days=1)
 

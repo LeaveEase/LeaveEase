@@ -34,6 +34,12 @@
             </div>
 
             <div class="form-group">
+                <label for="{{ form.holiday_category.id_for_label }}">Category *</label>
+                {{ form.holiday_category }}
+                {% for error in form.holiday_category.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
+            </div>
+
+            <div class="form-group">
                 <label for="{{ form.scope.id_for_label }}">Applicable Scope *</label>
                 {{ form.scope }}
                 {% for error in form.scope.errors %}<small style="color: var(--color-danger);">{{ error }}</small>{% endfor %}
