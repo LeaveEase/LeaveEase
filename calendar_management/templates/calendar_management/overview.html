@@ -1,15 +1,19 @@
 {% extends base_template|default:"calendar_management/base_calendar.html" %}
 
-{% block title %}ASM Institution Academic Calendar – LeaveEase{% endblock %}
-{% block page_title %}ASM Institution Academic Calendar{% endblock %}
+{% block title %}{% if is_student_restricted %}ASM Academic Calendar – Current Month & Next Month{% else %}ASM Institution Academic Calendar{% endif %} – LeaveEase{% endblock %}
+{% block page_title %}{% if is_student_restricted %}ASM Academic Calendar – Current Month &amp; Next Month{% else %}ASM Institution Academic Calendar{% endif %}{% endblock %}
 
 {% block content %}
-{% include "calendar_management/_monthly_calendar.html" %}
+{% if is_student_restricted and student_cal %}
+    {% include "calendar_management/_student_calendar_widget.html" %}
+{% else %}
+    {% include "calendar_management/_monthly_calendar.html" %}
+{% endif %}
 
 {% if is_hod %}
     {% include "calendar_management/_manage_holidays.html" %}
-{% else %}
-    <!-- Read-Only Declared Holidays Summary for Students, Mentors & Class Teachers -->
+{% elif not is_student_restricted %}
+    <!-- Read-Only Declared Holidays Summary for Mentors & Class Teachers -->
     <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
             <div>

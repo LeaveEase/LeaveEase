@@ -20,15 +20,20 @@ from calendar_management.services import (
     HOLIDAY_CATEGORY_FILTERS,
     _serialize_entry_for_audit,
     build_month_calendar_grid,
+    build_student_calendar_payload,
     build_year_calendar_overview,
     get_current_academic_year_label,
     get_holiday_display_name,
     get_holidays_queryset,
+    get_student_allowed_date_range,
+    get_student_allowed_months,
     get_sunday_overrides_queryset,
     get_upcoming_holidays,
     get_user_department,
     get_year_holiday_list,
     inspect_date_range_calendar,
+    invalidate_calendar_cache,
+    is_month_allowed_for_student,
     load_indian_festival_proposals,
     parse_calendar_month_year,
     record_calendar_audit,
@@ -66,117 +71,281 @@ def _parse_iso_date(raw_value):
     return None
 
 
+def _resolve_student_requested_month(request, today=None) -> tuple[int, int]:
+    """
+    Strictly validates requested (year, month) for STUDENT accounts.
+    Only Current Month and Next Month (Asia/Kolkata) are accessible.
+    Any past month, future month beyond Next Month, or invalid parameter raises 403.
+    """
+    ref = today or timezone.localdate()
+    cur_ym, next_ym = get_student_allowed_months(today=ref)
+
+    raw_slot = (request.GET.get('cal_slot') or '').strip().lower()
+    raw_year = request.GET.get('year')
+    raw_month = request.GET.get('month')
+
+    if raw_slot:
+        if raw_slot == 'current':
+            return cur_ym
+        if raw_slot == 'next':
+            return next_ym
+        raise PermissionDenied("Invalid calendar month slot for student access.")
+
+    if raw_year is None and raw_month is None:
+        return cur_ym
+
+    req_year = None
+    req_month = None
+    if raw_year is not None and str(raw_year).strip() != '':
+        try:
+            req_year = int(str(raw_year).strip())
+        except (TypeError, ValueError):
+            raise PermissionDenied("Invalid calendar year requested.")
+    if raw_month is not None and str(raw_month).strip() != '':
+        try:
+            req_month = int(str(raw_month).strip())
+        except (TypeError, ValueError):
+            raise PermissionDenied("Invalid calendar month requested.")
+        if not 1 <= req_month <= 12:
+            raise PermissionDenied("Invalid calendar month requested.")
+
+    if req_year is not None and req_month is not None:
+        if (req_year, req_month) not in (cur_ym, next_ym):
+            raise PermissionDenied(
+                "Students may only view the current month and next month of the academic calendar."
+            )
+        return req_year, req_month
+
+    if req_month is not None:
+        for ym in (cur_ym, next_ym):
+            if ym[1] == req_month:
+                return ym
+        raise PermissionDenied(
+            "Students may only view the current month and next month of the academic calendar."
+        )
+
+    if req_year is not None:
+        if req_year == cur_ym[0]:
+            return cur_ym
+        if req_year == next_ym[0]:
+            return next_ym
+        raise PermissionDenied(
+            "Students may only view the current month and next month of the academic calendar."
+        )
+
+    return cur_ym
+
+
+def _serialize_student_calendar_json(student_payload: dict) -> dict:
+    """Converts `build_student_calendar_payload` result into a JSON-safe response dict."""
+    grid = student_payload['calendar_grid']
+
+    def _serialize_cell(c):
+        return {
+            'date_iso': c['date_iso'],
+            'date_display': c['date_display'],
+            'long_date_display': c['long_date_display'],
+            'weekday': c['weekday'],
+            'day_num': c['day_num'],
+            'in_month': c.get('in_month', True),
+            'is_today': c.get('is_today', False),
+            'is_sunday': c['is_sunday'],
+            'is_sunday_working': c['is_sunday_working'],
+            'is_holiday': c['is_holiday'],
+            'is_visible_holiday': c['is_visible_holiday'],
+            'has_department_holiday': c['has_department_holiday'],
+            'status_label': c['status_label'],
+            'css_variant': c['css_variant'],
+            'primary_name': c['primary_name'],
+            'primary_category': c['primary_category'],
+            'primary_category_label': c['primary_category_label'],
+            'description': c['description'],
+            'scope_label': c['scope_label'],
+            'approval_status_label': c['approval_status_label'],
+            'published_by': c['published_by'],
+            'holidays': [
+                {
+                    'name': h['name'],
+                    'category': h['category'],
+                    'category_label': h['category_label'],
+                    'description': h['description'],
+                    'scope_label': h['scope_label'],
+                    'approval_status_label': h['approval_status_label'],
+                }
+                for h in c.get('all_official_holidays', c.get('holidays', []))
+            ],
+        }
+
+    return {
+        'ok': True,
+        'heading': student_payload['heading'],
+        'slot': student_payload['slot'],
+        'is_current_slot': student_payload['is_current_slot'],
+        'can_go_prev': student_payload['can_go_prev'],
+        'can_go_next': student_payload['can_go_next'],
+        'current_month': student_payload['current_month'],
+        'next_month': student_payload['next_month'],
+        'active_month': student_payload['active_month'],
+        'academic_year_label': grid['academic_year_label'],
+        'teaching_days_count': grid['teaching_days_count'],
+        'holidays_count': grid['holidays_count'],
+        'sundays_count': grid['sundays_count'],
+        'weekday_headers': grid['weekday_headers'],
+        'cache_version': student_payload['cache_version'],
+        'weeks': [[_serialize_cell(cell) for cell in week] for week in grid['weeks']],
+        'holidays_in_month': [_serialize_cell(h) for h in student_payload['holidays_in_month']],
+        'upcoming_holidays': [_serialize_cell(u) for u in student_payload['upcoming_holidays']],
+    }
+
+
 def _build_calendar_context(request, *, include_manage_form=False, form_override=None, sunday_form_override=None):
     today = timezone.localdate()
-    month, year = parse_calendar_month_year(
-        request.GET.get('month'),
-        request.GET.get('year'),
-        default_date=today,
-    )
+    is_student = request.user.role == User.Role.STUDENT
+    is_hod = request.user.role == User.Role.HOD
+    dept = get_user_department(request.user)
     selected_date = _parse_iso_date(request.GET.get('selected_date'))
-
-    view_mode = (request.GET.get('view') or 'month').strip().lower()
-    if view_mode not in ('month', 'year', 'list'):
-        view_mode = 'month'
 
     valid_categories = {key for key, _ in HOLIDAY_CATEGORY_FILTERS}
     category_filter = (request.GET.get('category') or 'ALL').strip().upper()
     if category_filter not in valid_categories:
         category_filter = 'ALL'
 
-    time_filter = (request.GET.get('time_filter') or 'upcoming').strip().lower()
-    if time_filter not in ('upcoming', 'past', 'proposed', 'all'):
-        time_filter = 'upcoming'
-
-    dept = get_user_department(request.user)
-    is_hod = request.user.role == User.Role.HOD
-
-    calendar_grid = build_month_calendar_grid(
-        year,
-        month,
-        department=dept,
-        today=today,
-        selected_date=selected_date,
-        category_filter=category_filter,
-    )
-    year_overview = (
-        build_year_calendar_overview(
+    if is_student:
+        raw_view = (request.GET.get('view') or '').strip().lower()
+        if raw_view in ('year',):
+            raise PermissionDenied("Year view is not accessible to student accounts.")
+        year, month = _resolve_student_requested_month(request, today=today)
+        view_mode = 'month'
+        student_payload = build_student_calendar_payload(
             year,
+            month,
             department=dept,
             today=today,
+            selected_date=selected_date,
             category_filter=category_filter,
         )
-        if view_mode == 'year'
-        else None
-    )
-    year_holiday_list = (
-        get_year_holiday_list(
-            year,
-            department=dept,
-            category_filter=category_filter,
+        calendar_grid = student_payload['calendar_grid']
+        year_overview = None
+        year_holiday_list = None
+        upcoming_holidays = student_payload['upcoming_holidays']
+        allowed_start, allowed_end = get_student_allowed_date_range(today=today)
+        all_holidays_qs = get_holidays_queryset(department=dept, include_unapproved=False).filter(
+            Q(calendar_date__range=(allowed_start, allowed_end))
+            | Q(start_date__lte=allowed_end, end_date__gte=allowed_start)
+            | Q(start_date__range=(allowed_start, allowed_end), end_date__isnull=True)
         )
-        if view_mode == 'list'
-        else None
-    )
-
-    upcoming_holidays = get_upcoming_holidays(
-        today=today,
-        department=dept,
-        limit=5,
-        category_filter=category_filter,
-    )
-
-    all_holidays_qs = get_holidays_queryset(department=dept, include_unapproved=is_hod)
-    month_holidays = [
-        h for h in all_holidays_qs.filter(
-            approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
-            calendar_date__year=year,
-            calendar_date__month=month,
-        )
-    ]
-
-    # Manage Holidays table query (filtered by category, time_filter, and optional search)
-    if is_hod and time_filter == 'proposed':
-        filtered_holidays_qs = all_holidays_qs.filter(
-            approval_status=AcademicCalendar.ApprovalStatus.PROPOSED
-        )
+        time_filter = 'upcoming'
+        search_query = ''
+        month_holidays = [
+            h for h in all_holidays_qs.filter(
+                calendar_date__year=year,
+                calendar_date__month=month,
+            )
+        ]
+        paginator = Paginator(all_holidays_qs, 10)
+        holidays_page = paginator.get_page(request.GET.get('page'))
     else:
-        filtered_holidays_qs = all_holidays_qs.filter(
-            approval_status=AcademicCalendar.ApprovalStatus.APPROVED
-        )
-        if time_filter == 'upcoming':
-            filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__gte=today)
-        elif time_filter == 'past':
-            filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__lt=today)
-
-    if category_filter == 'NATIONAL':
-        filtered_holidays_qs = filtered_holidays_qs.filter(
-            holiday_category=AcademicCalendar.HolidayCategory.NATIONAL
-        )
-    elif category_filter == 'FESTIVAL':
-        filtered_holidays_qs = filtered_holidays_qs.filter(
-            holiday_category=AcademicCalendar.HolidayCategory.FESTIVAL
-        )
-    elif category_filter == 'INSTITUTIONAL':
-        filtered_holidays_qs = filtered_holidays_qs.filter(
-            holiday_category=AcademicCalendar.HolidayCategory.INSTITUTIONAL
-        )
-    elif category_filter == 'DEPARTMENT':
-        filtered_holidays_qs = filtered_holidays_qs.filter(
-            Q(holiday_category=AcademicCalendar.HolidayCategory.DEPARTMENT)
-            | Q(department__isnull=False)
+        student_payload = None
+        month, year = parse_calendar_month_year(
+            request.GET.get('month'),
+            request.GET.get('year'),
+            default_date=today,
         )
 
-    search_query = (request.GET.get('q') or '').strip()
-    if search_query:
-        filtered_holidays_qs = filtered_holidays_qs.filter(
-            Q(holiday_info__icontains=search_query)
-            | Q(title__icontains=search_query)
-            | Q(description__icontains=search_query)
+        view_mode = (request.GET.get('view') or 'month').strip().lower()
+        if view_mode not in ('month', 'year', 'list'):
+            view_mode = 'month'
+
+        time_filter = (request.GET.get('time_filter') or 'upcoming').strip().lower()
+        if time_filter not in ('upcoming', 'past', 'proposed', 'all'):
+            time_filter = 'upcoming'
+
+        calendar_grid = build_month_calendar_grid(
+            year,
+            month,
+            department=dept,
+            today=today,
+            selected_date=selected_date,
+            category_filter=category_filter,
+        )
+        year_overview = (
+            build_year_calendar_overview(
+                year,
+                department=dept,
+                today=today,
+                category_filter=category_filter,
+            )
+            if view_mode == 'year'
+            else None
+        )
+        year_holiday_list = (
+            get_year_holiday_list(
+                year,
+                department=dept,
+                category_filter=category_filter,
+            )
+            if view_mode == 'list'
+            else None
         )
 
-    paginator = Paginator(filtered_holidays_qs, 10)
-    holidays_page = paginator.get_page(request.GET.get('page'))
+        upcoming_holidays = get_upcoming_holidays(
+            today=today,
+            department=dept,
+            limit=5,
+            category_filter=category_filter,
+        )
+
+        all_holidays_qs = get_holidays_queryset(department=dept, include_unapproved=is_hod)
+        month_holidays = [
+            h for h in all_holidays_qs.filter(
+                approval_status=AcademicCalendar.ApprovalStatus.APPROVED,
+                calendar_date__year=year,
+                calendar_date__month=month,
+            )
+        ]
+
+        # Manage Holidays table query (filtered by category, time_filter, and optional search)
+        if is_hod and time_filter == 'proposed':
+            filtered_holidays_qs = all_holidays_qs.filter(
+                approval_status=AcademicCalendar.ApprovalStatus.PROPOSED
+            )
+        else:
+            filtered_holidays_qs = all_holidays_qs.filter(
+                approval_status=AcademicCalendar.ApprovalStatus.APPROVED
+            )
+            if time_filter == 'upcoming':
+                filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__gte=today)
+            elif time_filter == 'past':
+                filtered_holidays_qs = filtered_holidays_qs.filter(calendar_date__lt=today)
+
+        if category_filter == 'NATIONAL':
+            filtered_holidays_qs = filtered_holidays_qs.filter(
+                holiday_category=AcademicCalendar.HolidayCategory.NATIONAL
+            )
+        elif category_filter == 'FESTIVAL':
+            filtered_holidays_qs = filtered_holidays_qs.filter(
+                holiday_category=AcademicCalendar.HolidayCategory.FESTIVAL
+            )
+        elif category_filter == 'INSTITUTIONAL':
+            filtered_holidays_qs = filtered_holidays_qs.filter(
+                holiday_category=AcademicCalendar.HolidayCategory.INSTITUTIONAL
+            )
+        elif category_filter == 'DEPARTMENT':
+            filtered_holidays_qs = filtered_holidays_qs.filter(
+                Q(holiday_category=AcademicCalendar.HolidayCategory.DEPARTMENT)
+                | Q(department__isnull=False)
+            )
+
+        search_query = (request.GET.get('q') or '').strip()
+        if search_query:
+            filtered_holidays_qs = filtered_holidays_qs.filter(
+                Q(holiday_info__icontains=search_query)
+                | Q(title__icontains=search_query)
+                | Q(description__icontains=search_query)
+            )
+
+        paginator = Paginator(filtered_holidays_qs, 10)
+        holidays_page = paginator.get_page(request.GET.get('page'))
 
     proposed_holidays = (
         all_holidays_qs.filter(approval_status=AcademicCalendar.ApprovalStatus.PROPOSED)
@@ -204,6 +373,8 @@ def _build_calendar_context(request, *, include_manage_form=False, form_override
         'base_template': _get_role_base_template(request.user),
         'is_hod': is_hod,
         'is_hod_manager': is_hod,
+        'is_student_restricted': is_student,
+        'student_cal': student_payload,
         'can_manage_holidays': is_hod,
         'total_holidays_count': paginator.count,
         'today': today,
@@ -231,7 +402,11 @@ def _build_calendar_context(request, *, include_manage_form=False, form_override
         'sunday_form': sunday_form,
         'prev_year_val': year - 1,
         'next_year_val': year + 1,
-        'page_heading': 'ASM Institution Academic Calendar',
+        'page_heading': (
+            'ASM Academic Calendar – Current Month & Next Month'
+            if is_student
+            else 'ASM Institution Academic Calendar'
+        ),
         'active_section': 'calendar',
         'manage_post_url': 'calendar_management:overview',
         'edit_url_name': 'calendar_management:edit_holiday',
@@ -537,7 +712,10 @@ def calendar_overview(request):
         include_manage_form=True,
         form_override=holiday_form_override,
     )
-    return render(request, 'calendar_management/overview.html', context)
+    resp = render(request, 'calendar_management/overview.html', context)
+    if request.user.role == User.Role.STUDENT:
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 overview = calendar_overview
@@ -547,14 +725,20 @@ overview = calendar_overview
 def holidays_list(request):
     """Redirect/alias to the main Academic Calendar view."""
     context = _build_calendar_context(request, include_manage_form=(request.user.role == User.Role.HOD))
-    return render(request, 'calendar_management/holidays.html', context)
+    resp = render(request, 'calendar_management/holidays.html', context)
+    if request.user.role == User.Role.STUDENT:
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 @login_required
 def teaching_days_list(request):
     """Teaching days are automatic; show the unified ASM Institution Academic Calendar."""
     context = _build_calendar_context(request, include_manage_form=(request.user.role == User.Role.HOD))
-    return render(request, 'calendar_management/overview.html', context)
+    resp = render(request, 'calendar_management/overview.html', context)
+    if request.user.role == User.Role.STUDENT:
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 @login_required
@@ -653,10 +837,61 @@ def declare_sunday_working_day(request):
 
 @login_required
 @require_GET
+def api_student_calendar(request):
+    """
+    Live backend JSON endpoint serving the two-month Student Academic Calendar
+    (Current Month & Next Month) with strict backend permission checks and no-store caching.
+    Also usable by Mentor/CT/HOD for dynamic calendar queries.
+    """
+    today = timezone.localdate()
+    dept = get_user_department(request.user)
+    is_student = request.user.role == User.Role.STUDENT
+
+    valid_categories = {key for key, _ in HOLIDAY_CATEGORY_FILTERS}
+    category_filter = (request.GET.get('category') or 'ALL').strip().upper()
+    if category_filter not in valid_categories:
+        category_filter = 'ALL'
+
+    if is_student:
+        raw_view = (request.GET.get('view') or '').strip().lower()
+        if raw_view in ('year',):
+            resp = JsonResponse({'ok': False, 'error': 'Year view is not accessible to students.'}, status=403)
+            resp['Cache-Control'] = 'no-store'
+            return resp
+        try:
+            target_year, target_month = _resolve_student_requested_month(request, today=today)
+        except PermissionDenied as exc:
+            resp = JsonResponse({'ok': False, 'error': str(exc)}, status=403)
+            resp['Cache-Control'] = 'no-store'
+            return resp
+    else:
+        target_month, target_year = parse_calendar_month_year(
+            request.GET.get('month'),
+            request.GET.get('year'),
+            default_date=today,
+        )
+
+    payload = build_student_calendar_payload(
+        target_year,
+        target_month,
+        department=dept,
+        today=today,
+        category_filter=category_filter,
+    )
+    data = _serialize_student_calendar_json(payload)
+    resp = JsonResponse(data)
+    resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    resp['Pragma'] = 'no-cache'
+    return resp
+
+
+@login_required
+@require_GET
 def check_leave_dates_api(request):
     """
     Lightweight JSON API returning Teaching Day / Sunday / Holiday breakdown for a date range.
     Used dynamically on the Leave Application form.
+    Students are strictly bounded to [first day of current month, last day of next month].
     """
     raw_from = (request.GET.get('from_date') or '').strip()
     raw_to = (request.GET.get('to_date') or raw_from).strip()
@@ -664,15 +899,26 @@ def check_leave_dates_api(request):
     to_date = _parse_iso_date(raw_to)
 
     if not from_date or not to_date:
-        return JsonResponse({'valid': False, 'error': 'Invalid date format.'}, status=400)
+        return JsonResponse({'ok': False, 'valid': False, 'error': 'Invalid date format.'}, status=400)
     if to_date < from_date:
-        return JsonResponse({'valid': False, 'error': 'To Date cannot be before From Date.'}, status=400)
+        return JsonResponse({'ok': False, 'valid': False, 'error': 'To Date cannot be before From Date.'}, status=400)
     if (to_date - from_date).days > 90:
-        return JsonResponse({'valid': False, 'error': 'Selected range is too large.'}, status=400)
+        return JsonResponse({'ok': False, 'valid': False, 'error': 'Selected range is too large.'}, status=400)
+
+    if request.user.role == User.Role.STUDENT:
+        allowed_start, allowed_end = get_student_allowed_date_range()
+        if from_date < allowed_start or to_date > allowed_end:
+            return JsonResponse(
+                {
+                    'ok': False,
+                    'error': 'Students may only inspect calendar dates within the current month and next month.',
+                },
+                status=403,
+            )
 
     dept = get_user_department(request.user)
     summary = inspect_date_range_calendar(from_date, to_date, department=dept)
-    return JsonResponse({
+    resp = JsonResponse({
         'ok': True,
         'total_calendar_days': summary['total_calendar_days'],
         'teaching_days_count': summary['teaching_days_count'],
@@ -696,3 +942,5 @@ def check_leave_dates_api(request):
             for d in summary['days']
         ],
     })
+    resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp

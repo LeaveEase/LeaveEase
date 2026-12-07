@@ -332,9 +332,9 @@
                         <td><small>{{ log.created_at|date:"d-m-Y H:i" }}</small></td>
                         <td><span class="badge badge--info">{{ log.get_action_display }}</span></td>
                         <td>
-                            <strong>{{ log.target_title_snapshot|default:"—" }}</strong>
-                            {% if log.target_date_snapshot %}
-                                <small style="color: var(--color-gray-500);">({{ log.target_date_snapshot|date:"d-m-Y" }})</small>
+                            <strong>{{ log.entry_title_snapshot|default:"—" }}</strong>
+                            {% if log.entry_date_snapshot %}
+                                <small style="color: var(--color-gray-500);">({{ log.entry_date_snapshot|date:"d-m-Y" }})</small>
                             {% endif %}
                         </td>
                         <td><small>{{ log.actor.get_full_name|default:log.actor.username }}</small></td>

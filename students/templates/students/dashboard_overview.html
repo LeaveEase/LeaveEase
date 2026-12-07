@@ -98,6 +98,11 @@
     </div>
 </div>
 
+<!-- Student Academic Calendar (Restricted to Current Month & Next Month, Auto-Synced) -->
+{% if student_cal %}
+    {% include "calendar_management/_student_calendar_widget.html" %}
+{% endif %}
+
 <!-- Recent Applications Table -->
 <div class="card">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">

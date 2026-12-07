@@ -1,0 +1,580 @@
+{% load static %}
+<!-- Student-Restricted Two-Month Academic Calendar Widget (Current Month & Next Month Only) -->
+<div class="asm-cal-banner">
+    <div class="asm-cal-banner__brand">
+        <img src="{% static 'images/asm_logo.png' %}" alt="ASM Institution Logo" class="asm-cal-banner__logo">
+        <div>
+            <h2 class="asm-cal-banner__title">ASM Academic Calendar &ndash; Current Month &amp; Next Month</h2>
+            <p class="asm-cal-banner__subtitle">
+                Live official ASM Institution Academic Calendar (Automatic Sundays &amp; HOD-Approved Holidays).
+            </p>
+        </div>
+    </div>
+    <div class="asm-cal-banner__meta">
+        <span class="asm-cal-ay-badge" id="asmStudentCalAy">Academic Year {{ student_cal.calendar_grid.academic_year_label }}</span>
+        <span class="asm-cal-ay-badge" id="asmStudentCalSyncBadge">Live Sync Active</span>
+    </div>
+</div>
+
+<div class="card" style="margin-bottom: 24px;" id="asmStudentCalendarWidget"
+     data-api-url="{% url 'calendar_management:api_student_calendar' %}"
+     data-cur-year="{{ student_cal.current_month.year }}"
+     data-cur-month="{{ student_cal.current_month.month }}"
+     data-next-year="{{ student_cal.next_month.year }}"
+     data-next-month="{{ student_cal.next_month.month }}"
+     data-active-year="{{ student_cal.active_month.year }}"
+     data-active-month="{{ student_cal.active_month.month }}"
+     data-cache-ver="{{ student_cal.cache_version }}">
+
+    <!-- Navigation Restricted Strictly to Current Month & Next Month -->
+    <div class="asm-cal-toolbar">
+        <div class="asm-cal-nav">
+            {% if student_cal.can_go_prev %}
+                <a href="?year={{ student_cal.current_month.year }}&amp;month={{ student_cal.current_month.month }}"
+                   class="btn btn--outline btn--sm"
+                   id="asmStudentPrevBtn"
+                   data-student-nav="current">
+                    &larr; Previous Month ({{ student_cal.current_month.short_label }})
+                </a>
+            {% else %}
+                <button type="button"
+                        class="btn btn--outline btn--sm"
+                        id="asmStudentPrevBtn"
+                        disabled
+                        aria-disabled="true"
+                        title="Previous months before {{ student_cal.current_month.label }} are not accessible">
+                    &larr; Previous Month
+                </button>
+            {% endif %}
+
+            {% if student_cal.can_go_next %}
+                <a href="?year={{ student_cal.next_month.year }}&amp;month={{ student_cal.next_month.month }}"
+                   class="btn btn--primary btn--sm"
+                   id="asmStudentNextBtn"
+                   data-student-nav="next">
+                    Next Month ({{ student_cal.next_month.short_label }}) &rarr;
+                </a>
+            {% else %}
+                <button type="button"
+                        class="btn btn--outline btn--sm"
+                        id="asmStudentNextBtn"
+                        disabled
+                        aria-disabled="true"
+                        title="Months beyond {{ student_cal.next_month.label }} are not accessible">
+                    Next Month &rarr;
+                </button>
+            {% endif %}
+
+            <button type="button" class="btn btn--outline btn--sm" id="asmStudentRefreshBtn" title="Fetch latest HOD calendar updates">
+                Refresh
+            </button>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span id="asmStudentCalSummary" style="font-size: 0.86rem; color: var(--color-gray-700);">
+                <strong>{{ student_cal.calendar_grid.month_year_label }}</strong> &bull;
+                {{ student_cal.calendar_grid.teaching_days_count }} Teaching Day(s) &bull;
+                {{ student_cal.calendar_grid.holidays_count }} Holiday(s)
+            </span>
+
+            <div class="asm-cal-view-switch" role="tablist" aria-label="Allowed student calendar months">
+                <a href="?year={{ student_cal.current_month.year }}&amp;month={{ student_cal.current_month.month }}"
+                   id="asmStudentTabCurrent"
+                   data-student-nav="current"
+                   class="asm-cal-view-btn {% if student_cal.is_current_slot %}asm-cal-view-btn--active{% endif %}">
+                    {{ student_cal.current_month.short_label }}
+                </a>
+                <a href="?year={{ student_cal.next_month.year }}&amp;month={{ student_cal.next_month.month }}"
+                   id="asmStudentTabNext"
+                   data-student-nav="next"
+                   class="asm-cal-view-btn {% if not student_cal.is_current_slot %}asm-cal-view-btn--active{% endif %}">
+                    {{ student_cal.next_month.short_label }}
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Colour Legend -->
+    <div class="asm-cal-legend">
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--holiday"></span>
+            Red = Holiday (Sundays &amp; HOD Approved Holidays)
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--today"></span>
+            Blue = Today ({{ today|date:"d-m-Y" }})
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--teaching"></span>
+            Neutral = Teaching Day
+        </span>
+        <span class="asm-cal-legend__item">
+            <span class="asm-cal-dot asm-cal-dot--department"></span>
+            Purple = Department-specific Holiday
+        </span>
+    </div>
+
+    <div class="asm-cal-main-grid">
+        <div>
+            <!-- Monthly Grid -->
+            <div class="asm-cal-scroll">
+                <table class="asm-cal-grid" aria-label="ASM Academic Calendar – Current Month &amp; Next Month">
+                    <thead>
+                        <tr>
+                            {% for day_header in student_cal.calendar_grid.weekday_headers %}
+                                <th class="{% if forloop.last %}asm-cal-th--sunday{% endif %}">{{ day_header }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody id="asmStudentCalBody">
+                        {% for week in student_cal.calendar_grid.weeks %}
+                        <tr>
+                            {% for cell in week %}
+                            <td class="asm-cal-cell asm-cal-cell--clickable {% if not cell.in_month %}asm-cal-cell--out{% endif %} asm-cal-cell--{{ cell.css_variant }} {% if cell.is_today %}asm-cal-cell--today{% endif %}"
+                                tabindex="0"
+                                role="button"
+                                aria-label="{{ cell.long_date_display }} - {{ cell.primary_name }}"
+                                data-cal-trigger
+                                data-cal-date="{{ cell.long_date_display|escape }}"
+                                data-cal-weekday="{{ cell.weekday|escape }}"
+                                data-cal-name="{{ cell.primary_name|escape }}"
+                                data-cal-category="{{ cell.primary_category_label|escape }}"
+                                data-cal-scope="{{ cell.scope_label|escape }}"
+                                data-cal-approval="{{ cell.approval_status_label|escape }}"
+                                data-cal-publisher="{{ cell.published_by|escape }}"
+                                data-cal-description="{{ cell.description|escape }}"
+                                data-cal-variant="{{ cell.css_variant|escape }}"
+                                data-cal-holidays="{% for h in cell.all_official_holidays %}{{ h.name|escape }} ({{ h.category_label|escape }}){% if not forloop.last %}||{% endif %}{% endfor %}">
+                                <div class="asm-cal-cell__top">
+                                    <span class="asm-cal-cell__num">{{ cell.day_num }}</span>
+                                    {% if cell.is_today %}
+                                        <span class="asm-cal-today-tag">Today</span>
+                                    {% endif %}
+                                </div>
+
+                                {% if cell.is_visible_holiday %}
+                                    <span class="asm-cal-status-pill {% if cell.css_variant == 'department' %}asm-cal-status-pill--department{% else %}asm-cal-status-pill--holiday{% endif %}">
+                                        {% if cell.css_variant == 'department' %}DEPT HOLIDAY{% else %}HOLIDAY{% endif %}
+                                    </span>
+                                    {% for h in cell.holidays %}
+                                        <div class="asm-cal-holiday-name" title="{{ h.description|default:h.name }}">
+                                            {{ h.name }}
+                                            <span class="asm-cal-holiday-scope">{{ h.category_label }}</span>
+                                        </div>
+                                    {% endfor %}
+                                {% elif cell.is_sunday_working %}
+                                    <span class="asm-cal-status-pill asm-cal-status-pill--sunday-working">WORKING DAY</span>
+                                    <div class="asm-cal-holiday-name">{{ cell.primary_name }}</div>
+                                {% else %}
+                                    <span class="asm-cal-status-pill asm-cal-status-pill--teaching">TEACHING DAY</span>
+                                {% endif %}
+                            </td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Holidays & Descriptions for Selected Month -->
+            <div style="margin-top: 18px;" id="asmStudentMonthHolidays">
+                <h4 style="margin: 0 0 10px 0; font-size: 0.94rem; color: #0f2b4c;">
+                    Official Holidays in {{ student_cal.calendar_grid.month_year_label }}
+                </h4>
+                {% if student_cal.holidays_in_month %}
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px;">
+                    {% for h in student_cal.holidays_in_month %}
+                    <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid {% if h.has_department_holiday %}#c4b5fd{% else %}#fca5a5{% endif %}; background: {% if h.has_department_holiday %}#f5f3ff{% else %}#fef2f2{% endif %};">
+                        <div style="font-weight: 700; font-size: 0.85rem; color: {% if h.has_department_holiday %}#5b21b6{% else %}#991b1b{% endif %};">
+                            {{ h.long_date_display }} &ndash; {{ h.primary_name }}
+                        </div>
+                        <div style="font-size: 0.75rem; color: #475569; margin-top: 3px;">
+                            <strong>Category:</strong> {{ h.primary_category_label }} &bull;
+                            <strong>Status:</strong> {{ h.approval_status_label }}
+                        </div>
+                        <div style="font-size: 0.77rem; color: #334155; margin-top: 4px; line-height: 1.35;">
+                            <strong>Description:</strong> {{ h.description }}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p style="font-size: 0.83rem; color: var(--color-gray-500); margin: 0;">No official holidays in this month.</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Upcoming Holidays Strictly Scoped to Current Month & Next Month -->
+        <aside class="asm-cal-upcoming-card" aria-label="Upcoming Holidays in Current and Next Month">
+            <h3 class="card__title" style="margin: 0 0 4px 0; font-size: 1rem;">Upcoming Holidays</h3>
+            <p style="margin: 0; font-size: 0.78rem; color: var(--color-gray-500);">
+                Current Month &amp; Next Month only.
+            </p>
+            <ul class="asm-cal-upcoming-list" id="asmStudentUpcomingList">
+                {% for up in student_cal.upcoming_holidays %}
+                <li class="asm-cal-upcoming-item"
+                    tabindex="0"
+                    role="button"
+                    data-cal-trigger
+                    data-cal-date="{{ up.long_date_display|escape }}"
+                    data-cal-weekday="{{ up.weekday|escape }}"
+                    data-cal-name="{{ up.primary_name|escape }}"
+                    data-cal-category="{{ up.primary_category_label|escape }}"
+                    data-cal-scope="{{ up.scope_label|escape }}"
+                    data-cal-approval="{{ up.approval_status_label|escape }}"
+                    data-cal-publisher="{{ up.published_by|escape }}"
+                    data-cal-description="{{ up.description|escape }}"
+                    data-cal-variant="{{ up.css_variant|escape }}"
+                    data-cal-holidays="{% for h in up.all_official_holidays %}{{ h.name|escape }} ({{ h.category_label|escape }}){% if not forloop.last %}||{% endif %}{% endfor %}">
+                    <div class="asm-cal-upcoming-date {% if up.has_department_holiday %}asm-cal-upcoming-date--dept{% endif %}">
+                        <span class="asm-cal-upcoming-date__day">{{ up.date|date:"d" }}</span>
+                        <span class="asm-cal-upcoming-date__mon">{{ up.date|date:"M" }}</span>
+                    </div>
+                    <div style="min-width: 0; flex: 1;">
+                        <div style="font-size: 0.84rem; font-weight: 700; color: {% if up.has_department_holiday %}#5b21b6{% else %}#991b1b{% endif %}; line-height: 1.25;">
+                            {{ up.primary_name }}
+                        </div>
+                        <div style="font-size: 0.74rem; color: var(--color-gray-500); margin-top: 2px;">
+                            {{ up.weekday }} &bull; {{ up.primary_category_label }}
+                        </div>
+                    </div>
+                </li>
+                {% empty %}
+                <li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays in the current or next month.</li>
+                {% endfor %}
+            </ul>
+        </aside>
+    </div>
+</div>
+
+{% include "calendar_management/_holiday_detail_modal.html" %}
+
+<script>
+(function () {
+    var root = document.getElementById('asmStudentCalendarWidget');
+    if (!root) return;
+
+    var apiUrl = root.getAttribute('data-api-url');
+    var activeYear = parseInt(root.getAttribute('data-active-year'), 10);
+    var activeMonth = parseInt(root.getAttribute('data-active-month'), 10);
+    var curYear = parseInt(root.getAttribute('data-cur-year'), 10);
+    var curMonth = parseInt(root.getAttribute('data-cur-month'), 10);
+    var nextYear = parseInt(root.getAttribute('data-next-year'), 10);
+    var nextMonth = parseInt(root.getAttribute('data-next-month'), 10);
+
+    var calBody = document.getElementById('asmStudentCalBody');
+    var summaryEl = document.getElementById('asmStudentCalSummary');
+    var monthHolidaysEl = document.getElementById('asmStudentMonthHolidays');
+    var upcomingListEl = document.getElementById('asmStudentUpcomingList');
+    var syncBadgeEl = document.getElementById('asmStudentCalSyncBadge');
+    var refreshBtn = document.getElementById('asmStudentRefreshBtn');
+
+    function esc(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function openDetailModal(trigger) {
+        var modal = document.getElementById('asmCalDetailModal');
+        if (!modal) return;
+        document.querySelectorAll('.asm-cal-cell--selected').forEach(function (el) {
+            el.classList.remove('asm-cal-cell--selected');
+        });
+        if (trigger.classList.contains('asm-cal-cell')) {
+            trigger.classList.add('asm-cal-cell--selected');
+        }
+        var variant = trigger.getAttribute('data-cal-variant') || 'teaching';
+        var header = document.getElementById('asmModalHeader');
+        header.className = 'asm-cal-modal__header';
+        if (variant === 'department') header.classList.add('asm-cal-modal__header--department');
+        else if (variant === 'holiday' || variant === 'sunday') header.classList.add('asm-cal-modal__header--holiday');
+
+        var title = trigger.getAttribute('data-cal-name') || 'Date Details';
+        var fullDate = trigger.getAttribute('data-cal-date') || '';
+        document.getElementById('asmModalTitle').textContent = title;
+        document.getElementById('asmModalSubtitle').textContent = fullDate;
+        document.getElementById('asmModalName').textContent = title;
+        document.getElementById('asmModalDate').textContent = fullDate;
+        document.getElementById('asmModalWeekday').textContent = trigger.getAttribute('data-cal-weekday') || '—';
+        document.getElementById('asmModalCategory').textContent = trigger.getAttribute('data-cal-category') || '—';
+        document.getElementById('asmModalScope').textContent = trigger.getAttribute('data-cal-scope') || 'College-Wide';
+        document.getElementById('asmModalApproval').textContent = trigger.getAttribute('data-cal-approval') || '—';
+        document.getElementById('asmModalPublisher').textContent = trigger.getAttribute('data-cal-publisher') || 'ASM Institution Academic Calendar';
+        document.getElementById('asmModalDescription').textContent = trigger.getAttribute('data-cal-description') || 'Regular academic schedule.';
+
+        var rawHolidays = (trigger.getAttribute('data-cal-holidays') || '').trim();
+        var items = rawHolidays ? rawHolidays.split('||').filter(Boolean) : [];
+        var extraWrap = document.getElementById('asmModalExtraHolidays');
+        var extraList = document.getElementById('asmModalExtraList');
+        if (items.length > 1) {
+            extraList.innerHTML = '';
+            items.forEach(function (txt) {
+                var li = document.createElement('li');
+                li.textContent = txt;
+                extraList.appendChild(li);
+            });
+            extraWrap.style.display = 'block';
+        } else {
+            extraWrap.style.display = 'none';
+        }
+
+        modal.removeAttribute('hidden');
+        modal.classList.add('is-open');
+    }
+
+    function closeDetailModal() {
+        var modal = document.getElementById('asmCalDetailModal');
+        if (!modal) return;
+        modal.classList.remove('is-open');
+        modal.setAttribute('hidden', 'hidden');
+    }
+
+    document.addEventListener('click', function (e) {
+        var closeTarget = e.target.closest('[data-asm-modal-close]');
+        if (closeTarget) {
+            closeDetailModal();
+            return;
+        }
+        var trigger = e.target.closest('#asmStudentCalendarWidget [data-cal-trigger]');
+        if (trigger) {
+            openDetailModal(trigger);
+        }
+    });
+
+    document.addEventListener('keydown', function (e) {
+        var modal = document.getElementById('asmCalDetailModal');
+        if (e.key === 'Escape' && modal && modal.classList.contains('is-open')) {
+            closeDetailModal();
+        }
+        if ((e.key === 'Enter' || e.key === ' ')) {
+            var trigger = e.target.closest('#asmStudentCalendarWidget [data-cal-trigger]');
+            if (trigger) {
+                e.preventDefault();
+                openDetailModal(trigger);
+            }
+        }
+    });
+
+    function buildNavControl(isEnabled, slot, label, isPrimary) {
+        var btnClass = isPrimary ? 'btn btn--primary btn--sm' : 'btn btn--outline btn--sm';
+        if (!isEnabled) {
+            return '<button type="button" class="' + btnClass + '" id="' + (slot === 'current' ? 'asmStudentPrevBtn' : 'asmStudentNextBtn') + '" disabled aria-disabled="true">' + esc(label) + '</button>';
+        }
+        var y = slot === 'current' ? curYear : nextYear;
+        var m = slot === 'current' ? curMonth : nextMonth;
+        return '<a href="?year=' + y + '&amp;month=' + m + '" class="' + btnClass + '" id="' + (slot === 'current' ? 'asmStudentPrevBtn' : 'asmStudentNextBtn') + '" data-student-nav="' + slot + '">' + esc(label) + '</a>';
+    }
+
+    function renderStudentCalendar(data) {
+        if (!data || !data.ok) return;
+        activeYear = data.active_month.year;
+        activeMonth = data.active_month.month;
+        curYear = data.current_month.year;
+        curMonth = data.current_month.month;
+        nextYear = data.next_month.year;
+        nextMonth = data.next_month.month;
+
+        root.setAttribute('data-active-year', String(activeYear));
+        root.setAttribute('data-active-month', String(activeMonth));
+        root.setAttribute('data-cache-ver', String(data.cache_version || 'live'));
+
+        var ayEl = document.getElementById('asmStudentCalAy');
+        if (ayEl) ayEl.textContent = 'Academic Year ' + data.academic_year_label;
+        if (summaryEl) {
+            summaryEl.innerHTML = '<strong>' + esc(data.active_month.label) + '</strong> &bull; '
+                + data.teaching_days_count + ' Teaching Day(s) &bull; '
+                + data.holidays_count + ' Holiday(s)';
+        }
+
+        var prevEl = document.getElementById('asmStudentPrevBtn');
+        var nextEl = document.getElementById('asmStudentNextBtn');
+        if (prevEl) {
+            prevEl.outerHTML = buildNavControl(
+                data.can_go_prev,
+                'current',
+                '← Previous Month' + (data.can_go_prev ? ' (' + data.current_month.short_label + ')' : ''),
+                false
+            );
+        }
+        if (nextEl) {
+            nextEl.outerHTML = buildNavControl(
+                data.can_go_next,
+                'next',
+                'Next Month' + (data.can_go_next ? ' (' + data.next_month.short_label + ')' : '') + ' →',
+                data.can_go_next
+            );
+        }
+
+        var tabCur = document.getElementById('asmStudentTabCurrent');
+        var tabNext = document.getElementById('asmStudentTabNext');
+        if (tabCur && tabNext) {
+            tabCur.classList.toggle('asm-cal-view-btn--active', data.is_current_slot);
+            tabNext.classList.toggle('asm-cal-view-btn--active', !data.is_current_slot);
+        }
+
+        // Render grid weeks
+        var rowsHtml = (data.weeks || []).map(function (week) {
+            var cellsHtml = week.map(function (cell) {
+                var classes = [
+                    'asm-cal-cell',
+                    'asm-cal-cell--clickable',
+                    cell.in_month ? '' : 'asm-cal-cell--out',
+                    'asm-cal-cell--' + cell.css_variant,
+                    cell.is_today ? 'asm-cal-cell--today' : ''
+                ].filter(Boolean).join(' ');
+                var holJoin = (cell.holidays || []).map(function (h) {
+                    return h.name + ' (' + h.category_label + ')';
+                }).join('||');
+                var inner = '<div class="asm-cal-cell__top"><span class="asm-cal-cell__num">' + cell.day_num + '</span>'
+                    + (cell.is_today ? '<span class="asm-cal-today-tag">Today</span>' : '') + '</div>';
+                if (cell.is_visible_holiday) {
+                    var pillCls = cell.css_variant === 'department' ? 'asm-cal-status-pill--department' : 'asm-cal-status-pill--holiday';
+                    var pillTxt = cell.css_variant === 'department' ? 'DEPT HOLIDAY' : 'HOLIDAY';
+                    inner += '<span class="asm-cal-status-pill ' + pillCls + '">' + pillTxt + '</span>';
+                    (cell.holidays || []).forEach(function (h) {
+                        inner += '<div class="asm-cal-holiday-name" title="' + esc(h.description || h.name) + '">'
+                            + esc(h.name)
+                            + '<span class="asm-cal-holiday-scope">' + esc(h.category_label) + '</span></div>';
+                    });
+                } else if (cell.is_sunday_working) {
+                    inner += '<span class="asm-cal-status-pill asm-cal-status-pill--sunday-working">WORKING DAY</span>'
+                        + '<div class="asm-cal-holiday-name">' + esc(cell.primary_name) + '</div>';
+                } else {
+                    inner += '<span class="asm-cal-status-pill asm-cal-status-pill--teaching">TEACHING DAY</span>';
+                }
+                return '<td class="' + classes + '" tabindex="0" role="button"'
+                    + ' data-cal-trigger'
+                    + ' data-cal-date="' + esc(cell.long_date_display) + '"'
+                    + ' data-cal-weekday="' + esc(cell.weekday) + '"'
+                    + ' data-cal-name="' + esc(cell.primary_name) + '"'
+                    + ' data-cal-category="' + esc(cell.primary_category_label) + '"'
+                    + ' data-cal-scope="' + esc(cell.scope_label) + '"'
+                    + ' data-cal-approval="' + esc(cell.approval_status_label) + '"'
+                    + ' data-cal-publisher="' + esc(cell.published_by) + '"'
+                    + ' data-cal-description="' + esc(cell.description) + '"'
+                    + ' data-cal-variant="' + esc(cell.css_variant) + '"'
+                    + ' data-cal-holidays="' + esc(holJoin) + '">' + inner + '</td>';
+            }).join('');
+            return '<tr>' + cellsHtml + '</tr>';
+        }).join('');
+        if (calBody) calBody.innerHTML = rowsHtml;
+
+        // Render Month Holidays detail cards
+        if (monthHolidaysEl) {
+            var hols = data.holidays_in_month || [];
+            var mHtml = '<h4 style="margin: 0 0 10px 0; font-size: 0.94rem; color: #0f2b4c;">Official Holidays in ' + esc(data.active_month.label) + '</h4>';
+            if (hols.length) {
+                mHtml += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px;">' + hols.map(function (h) {
+                    var borderCol = h.has_department_holiday ? '#c4b5fd' : '#fca5a5';
+                    var bgCol = h.has_department_holiday ? '#f5f3ff' : '#fef2f2';
+                    var titleCol = h.has_department_holiday ? '#5b21b6' : '#991b1b';
+                    return '<div style="padding: 10px 12px; border-radius: 8px; border: 1px solid ' + borderCol + '; background: ' + bgCol + ';">'
+                        + '<div style="font-weight: 700; font-size: 0.85rem; color: ' + titleCol + ';">' + esc(h.long_date_display) + ' &ndash; ' + esc(h.primary_name) + '</div>'
+                        + '<div style="font-size: 0.75rem; color: #475569; margin-top: 3px;"><strong>Category:</strong> ' + esc(h.primary_category_label) + ' &bull; <strong>Status:</strong> ' + esc(h.approval_status_label) + '</div>'
+                        + '<div style="font-size: 0.77rem; color: #334155; margin-top: 4px; line-height: 1.35;"><strong>Description:</strong> ' + esc(h.description) + '</div>'
+                        + '</div>';
+                }).join('') + '</div>';
+            } else {
+                mHtml += '<p style="font-size: 0.83rem; color: var(--color-gray-500); margin: 0;">No official holidays in this month.</p>';
+            }
+            monthHolidaysEl.innerHTML = mHtml;
+        }
+
+        // Render Upcoming Holidays card
+        if (upcomingListEl) {
+            var ups = data.upcoming_holidays || [];
+            if (ups.length) {
+                upcomingListEl.innerHTML = ups.map(function (up) {
+                    var p = (up.date_display || '').split('-');
+                    var dayStr = p[0] || '';
+                    var monShort = (up.long_date_display || '').split(' ')[1] || '';
+                    monShort = monShort.slice(0, 3);
+                    var deptCls = up.has_department_holiday ? ' asm-cal-upcoming-date--dept' : '';
+                    var titleCol = up.has_department_holiday ? '#5b21b6' : '#991b1b';
+                    var holJoin = (up.holidays || []).map(function (h) {
+                        return h.name + ' (' + h.category_label + ')';
+                    }).join('||');
+                    return '<li class="asm-cal-upcoming-item" tabindex="0" role="button"'
+                        + ' data-cal-trigger'
+                        + ' data-cal-date="' + esc(up.long_date_display) + '"'
+                        + ' data-cal-weekday="' + esc(up.weekday) + '"'
+                        + ' data-cal-name="' + esc(up.primary_name) + '"'
+                        + ' data-cal-category="' + esc(up.primary_category_label) + '"'
+                        + ' data-cal-scope="' + esc(up.scope_label) + '"'
+                        + ' data-cal-approval="' + esc(up.approval_status_label) + '"'
+                        + ' data-cal-publisher="' + esc(up.published_by) + '"'
+                        + ' data-cal-description="' + esc(up.description) + '"'
+                        + ' data-cal-variant="' + esc(up.css_variant) + '"'
+                        + ' data-cal-holidays="' + esc(holJoin) + '">'
+                        + '<div class="asm-cal-upcoming-date' + deptCls + '"><span class="asm-cal-upcoming-date__day">' + esc(dayStr) + '</span><span class="asm-cal-upcoming-date__mon">' + esc(monShort) + '</span></div>'
+                        + '<div style="min-width: 0; flex: 1;"><div style="font-size: 0.84rem; font-weight: 700; color: ' + titleCol + '; line-height: 1.25;">' + esc(up.primary_name) + '</div>'
+                        + '<div style="font-size: 0.74rem; color: var(--color-gray-500); margin-top: 2px;">' + esc(up.weekday) + ' &bull; ' + esc(up.primary_category_label) + '</div></div>'
+                        + '</li>';
+                }).join('');
+            } else {
+                upcomingListEl.innerHTML = '<li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays in the current or next month.</li>';
+            }
+        }
+
+        if (syncBadgeEl) {
+            var now = new Date();
+            var hh = String(now.getHours()).padStart(2, '0');
+            var mm = String(now.getMinutes()).padStart(2, '0');
+            syncBadgeEl.textContent = 'Synced ' + hh + ':' + mm;
+        }
+    }
+
+    function fetchCalendar(year, month, updateHistory) {
+        if (!apiUrl) return;
+        var url = apiUrl + '?year=' + encodeURIComponent(year) + '&month=' + encodeURIComponent(month) + '&_t=' + Date.now();
+        fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (resp) { return resp.ok ? resp.json() : null; })
+            .then(function (data) {
+                if (!data || !data.ok) return;
+                renderStudentCalendar(data);
+                if (updateHistory && window.history && window.history.replaceState) {
+                    window.history.replaceState(null, '', '?year=' + data.active_month.year + '&month=' + data.active_month.month);
+                }
+            })
+            .catch(function () {});
+    }
+
+    root.addEventListener('click', function (e) {
+        var navEl = e.target.closest('[data-student-nav]');
+        if (!navEl) return;
+        e.preventDefault();
+        var slot = navEl.getAttribute('data-student-nav');
+        if (slot === 'next') {
+            fetchCalendar(nextYear, nextMonth, true);
+        } else if (slot === 'current') {
+            fetchCalendar(curYear, curMonth, true);
+        }
+    });
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener('click', function () {
+            fetchCalendar(activeYear, activeMonth, false);
+        });
+    }
+
+    window.addEventListener('focus', function () {
+        fetchCalendar(activeYear, activeMonth, false);
+    });
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+            fetchCalendar(activeYear, activeMonth, false);
+        }
+    });
+
+    setInterval(function () {
+        if (document.visibilityState === 'visible') {
+            fetchCalendar(activeYear, activeMonth, false);
+        }
+    }, 30000);
+})();
+</script>

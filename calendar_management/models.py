@@ -14,8 +14,12 @@ duplicating calendar tables:
 """
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
+import uuid
 
 
 class AcademicCalendar(models.Model):
@@ -251,3 +255,33 @@ class AcademicCalendarAuditLog(models.Model):
 
     def __str__(self):
         return f"{self.get_action_display()} - {self.entry_title_snapshot} by {self.actor.username}"
+
+
+CALENDAR_CACHE_VERSION_KEY = 'asm_academic_calendar_cache_version'
+
+
+def get_calendar_cache_version() -> str:
+    """Returns active version token for calendar read caches."""
+    try:
+        ver = cache.get(CALENDAR_CACHE_VERSION_KEY)
+        if not ver:
+            ver = uuid.uuid4().hex[:12]
+            cache.set(CALENDAR_CACHE_VERSION_KEY, ver, timeout=None)
+        return str(ver)
+    except Exception:
+        return 'live'
+
+
+def invalidate_calendar_cache() -> str:
+    """Immediately invalidates cached academic calendar views when HOD modifies holidays."""
+    new_ver = uuid.uuid4().hex[:12]
+    try:
+        cache.set(CALENDAR_CACHE_VERSION_KEY, new_ver, timeout=None)
+    except Exception:
+        pass
+    return new_ver
+
+
+@receiver([post_save, post_delete], sender=AcademicCalendar, dispatch_uid='asm_calendar_cache_invalidation')
+def _invalidate_calendar_on_change(sender, **kwargs):
+    invalidate_calendar_cache()

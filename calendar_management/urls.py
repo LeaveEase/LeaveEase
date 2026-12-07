@@ -24,6 +24,7 @@ urlpatterns = [
     path('load-festivals/', views.load_indian_festivals_view, name='load_festivals'),
     path('sunday-working-day/', views.declare_sunday_working_day, name='sunday_working'),
 
-    # JSON Date Status Inspection for Leave Application Form
+    # JSON Date Status & Live Student Calendar API
     path('api/check-dates/', views.check_leave_dates_api, name='api_check_dates'),
+    path('api/student-calendar/', views.api_student_calendar, name='api_student_calendar'),
 ]

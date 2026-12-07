@@ -29,7 +29,12 @@ from django.utils.text import get_valid_filename
 from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
 from accounts.models import User
-from calendar_management.services import get_allowed_leave_date_bounds, inspect_date_range_calendar
+from calendar_management.services import (
+    build_student_calendar_payload,
+    get_allowed_leave_date_bounds,
+    inspect_date_range_calendar,
+)
+from calendar_management.views import _resolve_student_requested_month
 from leave_management.forms import LeaveApplicationForm
 from leave_management.models import LeaveApplication, LeaveDocument, Approval
 from staff.models import MentoringRecord
@@ -90,6 +95,17 @@ def student_dashboard_overview(request):
 
     completion_summary = calculate_student_profile_completion(profile)
 
+    today = timezone.localdate()
+    if (request.GET.get('view') or '').strip().lower() == 'year':
+        raise PermissionDenied("Year view is not accessible to student accounts.")
+    cal_year, cal_month = _resolve_student_requested_month(request, today=today)
+    student_cal = build_student_calendar_payload(
+        cal_year,
+        cal_month,
+        department=profile.department,
+        today=today,
+    )
+
     context = {
         'active_section': 'overview',
         'profile': profile,
@@ -99,8 +115,15 @@ def student_dashboard_overview(request):
         'rejected_count': counts['rejected_count'] or 0,
         'recent_applications': recent_applications,
         'completion_summary': completion_summary,
+        'student_cal': student_cal,
+        'calendar_grid': student_cal['calendar_grid'],
+        'upcoming_holidays': student_cal['upcoming_holidays'],
+        'today': today,
+        'is_student_restricted': True,
     }
-    return render(request, 'students/dashboard_overview.html', context)
+    resp = render(request, 'students/dashboard_overview.html', context)
+    resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 # ---------------------------------------------------------------------------

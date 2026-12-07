@@ -23,6 +23,7 @@ import calendar
 from datetime import date, timedelta
 from typing import Optional
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -32,7 +33,12 @@ from calendar_management.indian_holidays import (
     get_national_holidays_for_year,
     get_verified_indian_festivals_for_year,
 )
-from calendar_management.models import AcademicCalendar, AcademicCalendarAuditLog
+from calendar_management.models import (
+    AcademicCalendar,
+    AcademicCalendarAuditLog,
+    get_calendar_cache_version,
+    invalidate_calendar_cache,
+)
 
 
 MONTH_CHOICES = [(m, calendar.month_name[m]) for m in range(1, 13)]
@@ -74,6 +80,31 @@ def get_allowed_leave_date_bounds(today: Optional[date] = None) -> tuple[date, d
     next_year = ref.year + 1 if ref.month == 12 else ref.year
     last_day = calendar.monthrange(next_year, next_month)[1]
     return ref, date(next_year, next_month, last_day)
+
+
+def get_student_allowed_months(today: Optional[date] = None) -> tuple[tuple[int, int], tuple[int, int]]:
+    """
+    Returns ((cur_year, cur_month), (next_year, next_month)) dynamically in Asia/Kolkata localdate.
+    Students are permitted to inspect only these two calendar months.
+    """
+    ref = today or timezone.localdate()
+    current_ym = (ref.year, ref.month)
+    next_ym = (ref.year + 1, 1) if ref.month == 12 else (ref.year, ref.month + 1)
+    return current_ym, next_ym
+
+
+def get_student_allowed_date_range(today: Optional[date] = None) -> tuple[date, date]:
+    """Returns inclusive (first_day_of_current_month, last_day_of_next_month)."""
+    cur_ym, next_ym = get_student_allowed_months(today=today)
+    start_d = date(cur_ym[0], cur_ym[1], 1)
+    end_d = date(next_ym[0], next_ym[1], calendar.monthrange(next_ym[0], next_ym[1])[1])
+    return start_d, end_d
+
+
+def is_month_allowed_for_student(year: int, month: int, *, today: Optional[date] = None) -> bool:
+    """Checks whether (year, month) falls strictly within current month or next month."""
+    cur_ym, next_ym = get_student_allowed_months(today=today)
+    return (year, month) in (cur_ym, next_ym)
 
 
 def parse_calendar_month_year(raw_month, raw_year, *, default_date: Optional[date] = None) -> tuple[int, int]:
@@ -489,6 +520,26 @@ def build_month_calendar_grid(
     Today highlighting, and click-to-inspect detail payloads.
     """
     today = today or timezone.localdate()
+    dept_key = getattr(department, 'pk', None) or 'all'
+    cat_key = (category_filter or 'ALL').strip().upper()
+    cache_ver = get_calendar_cache_version()
+    cache_key = f'asm_cal_grid:{cache_ver}:{dept_key}:{year}:{month}:{cat_key}:{today.isoformat()}'
+
+    cached_grid = cache.get(cache_key)
+    if cached_grid is not None:
+        # Clone minimal mutable week flags so `selected_date` highlights accurately without mutating cached copy
+        weeks_out = []
+        for week in cached_grid['weeks']:
+            row = []
+            for cell in week:
+                c = dict(cell)
+                c['is_selected'] = (selected_date is not None and c['date'] == selected_date)
+                row.append(c)
+            weeks_out.append(row)
+        result = dict(cached_grid)
+        result['weeks'] = weeks_out
+        return result
+
     cal = calendar.Calendar(firstweekday=calendar.MONDAY)
     raw_weeks = cal.monthdatescalendar(year, month)
 
@@ -498,7 +549,7 @@ def build_month_calendar_grid(
     last_of_month = date(year, month, calendar.monthrange(year, month)[1])
 
     resolved_map = _resolve_date_entries_for_window(
-        grid_start, grid_end, department=department, category_filter=category_filter
+        grid_start, grid_end, department=department, category_filter=cat_key
     )
 
     weeks = []
@@ -529,7 +580,7 @@ def build_month_calendar_grid(
     next_month = 1 if month == 12 else month + 1
     next_year = year + 1 if month == 12 else year
 
-    return {
+    payload = {
         'year': year,
         'month': month,
         'month_name': first_of_month.strftime('%B'),
@@ -550,6 +601,8 @@ def build_month_calendar_grid(
         'holidays_count': holiday_days_in_month,
         'sundays_count': sunday_holidays_in_month,
     }
+    cache.set(cache_key, payload, timeout=300)
+    return payload
 
 
 def build_year_calendar_overview(
@@ -630,20 +683,24 @@ def get_upcoming_holidays(
     department=None,
     limit: int = 5,
     category_filter: str = 'ALL',
+    max_date: Optional[date] = None,
 ) -> list[dict]:
     """
     Returns the next `limit` upcoming official holiday dates starting from `today`,
-    deduplicated per date so overlapping Sunday + festival dates count only once.
+    optionally bounded by `max_date`, deduplicated per date so overlapping Sunday
+    and festival dates count only once.
     """
     ref = today or timezone.localdate()
+    horizon_end = max_date if (max_date and max_date >= ref) else (ref + timedelta(days=365))
     resolved_map = _resolve_date_entries_for_window(
         ref,
-        ref + timedelta(days=365),
+        horizon_end,
         department=department,
         category_filter=category_filter,
     )
     upcoming = []
-    for offset in range(366):
+    total_days = (horizon_end - ref).days
+    for offset in range(total_days + 1):
         d = ref + timedelta(days=offset)
         meta = resolved_map[d]
         if meta['is_visible_holiday']:
@@ -651,6 +708,85 @@ def get_upcoming_holidays(
             if len(upcoming) >= limit:
                 break
     return upcoming
+
+
+def build_student_calendar_payload(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    *,
+    department=None,
+    today: Optional[date] = None,
+    selected_date: Optional[date] = None,
+    category_filter: str = 'ALL',
+) -> dict:
+    """
+    Builds the two-month Student Academic Calendar payload containing strictly
+    Current Month and Next Month metadata, navigation flags, official holiday
+    cards for the active month, and upcoming holidays within the 2-month window.
+    """
+    ref = today or timezone.localdate()
+    cur_ym, next_ym = get_student_allowed_months(today=ref)
+    target_ym = (year, month) if (year and month and (year, month) in (cur_ym, next_ym)) else cur_ym
+
+    target_year, target_month = target_ym
+    is_current_slot = (target_ym == cur_ym)
+    slot = 'current' if is_current_slot else 'next'
+
+    grid = build_month_calendar_grid(
+        target_year,
+        target_month,
+        department=department,
+        today=ref,
+        selected_date=selected_date,
+        category_filter=category_filter,
+    )
+
+    _, allowed_end = get_student_allowed_date_range(today=ref)
+    upcoming = get_upcoming_holidays(
+        today=ref,
+        department=department,
+        limit=5,
+        category_filter=category_filter,
+        max_date=allowed_end,
+    )
+
+    holidays_in_month = []
+    for week in grid['weeks']:
+        for cell in week:
+            if cell['in_month'] and cell['is_visible_holiday']:
+                holidays_in_month.append(cell)
+
+    cur_label = date(cur_ym[0], cur_ym[1], 1).strftime('%B %Y')
+    next_label = date(next_ym[0], next_ym[1], 1).strftime('%B %Y')
+
+    return {
+        'heading': 'ASM Academic Calendar – Current Month & Next Month',
+        'slot': slot,
+        'is_current_slot': is_current_slot,
+        'can_go_prev': not is_current_slot,
+        'can_go_next': is_current_slot,
+        'current_month': {
+            'year': cur_ym[0],
+            'month': cur_ym[1],
+            'label': cur_label,
+            'short_label': date(cur_ym[0], cur_ym[1], 1).strftime('%b %Y'),
+        },
+        'next_month': {
+            'year': next_ym[0],
+            'month': next_ym[1],
+            'label': next_label,
+            'short_label': date(next_ym[0], next_ym[1], 1).strftime('%b %Y'),
+        },
+        'active_month': {
+            'year': target_year,
+            'month': target_month,
+            'label': grid['month_year_label'],
+        },
+        'calendar_grid': grid,
+        'holidays_in_month': holidays_in_month,
+        'upcoming_holidays': upcoming,
+        'cache_version': get_calendar_cache_version(),
+    }
 
 
 def get_year_holiday_list(

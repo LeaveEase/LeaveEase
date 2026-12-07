@@ -1,6 +1,7 @@
 import datetime
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from accounts.models import Department, User
 from calendar_management.models import AcademicCalendar
 
@@ -350,8 +351,8 @@ class EnhancedASMAcademicCalendarTests(TestCase):
     def test_national_holidays_and_indian_festival_approval_workflow(self):
         from calendar_management.models import AcademicCalendarAuditLog
 
-        # National holidays (Jan 26, Aug 15, Oct 2) appear for student automatically
-        self.client.login(username='enh_student', password='Password@123')
+        # National holidays (Jan 26, Aug 15, Oct 2) appear automatically for Mentor (full calendar access)
+        self.client.login(username='enh_mentor', password='Password@123')
         aug_resp = self.client.get('/calendar/?year=2026&month=8')
         self.assertEqual(aug_resp.status_code, 200)
         self.assertContains(aug_resp, 'Independence Day')
@@ -370,9 +371,9 @@ class EnhancedASMAcademicCalendarTests(TestCase):
         ).first()
         self.assertIsNotNone(diwali_prop)
 
-        # Unapproved proposal MUST NOT show to student on Nov 2026 grid
+        # Unapproved proposal MUST NOT show to Mentor on Nov 2026 grid
         self.client.logout()
-        self.client.login(username='enh_student', password='Password@123')
+        self.client.login(username='enh_mentor', password='Password@123')
         nov_before = self.client.get('/calendar/?year=2026&month=11')
         self.assertNotContains(nov_before, diwali_prop.holiday_info)
         self.client.logout()
@@ -391,9 +392,9 @@ class EnhancedASMAcademicCalendarTests(TestCase):
             ).exists()
         )
 
-        # Now student sees Diwali on Nov 2026 grid
+        # Now Mentor sees Diwali on Nov 2026 grid
         self.client.logout()
-        self.client.login(username='enh_student', password='Password@123')
+        self.client.login(username='enh_mentor', password='Password@123')
         nov_after = self.client.get('/calendar/?year=2026&month=11')
         self.assertContains(nov_after, diwali_prop.holiday_info)
 
@@ -470,8 +471,8 @@ class EnhancedASMAcademicCalendarTests(TestCase):
         dates_seen = [u['date'] for u in upcoming]
         self.assertEqual(len(dates_seen), len(set(dates_seen)))
 
-        # Year view, List view, and Category filters return 200 with expected content
-        self.client.login(username='enh_student', password='Password@123')
+        # Year view, List view, and Category filters return 200 with expected content for staff (Mentor)
+        self.client.login(username='enh_mentor', password='Password@123')
         year_resp = self.client.get('/calendar/?year=2026&view=year')
         self.assertEqual(year_resp.status_code, 200)
         self.assertContains(year_resp, 'January 2026')
@@ -501,4 +502,226 @@ class EnhancedASMAcademicCalendarTests(TestCase):
             self.assertEqual(self.client.post(f'/staff/hod/calendar/{prop.pk}/approve/').status_code, 403)
             self.assertEqual(self.client.post('/staff/hod/calendar/load-festivals/', {'festival_year': '2026'}).status_code, 403)
             self.client.logout()
+
+
+@override_settings(DATABASES=TEST_DATABASES)
+class StudentAcademicCalendarVisibilityTests(TestCase):
+    """
+    Tests all Section 1-9 requirements for Student Academic Calendar Visibility:
+    1. Student sees Current Month by default & can switch to Next Month.
+    2. Student CANNOT access previous months, months beyond Next Month, or Year View (403).
+    3. HOD publish/edit/approve/delete updates reflect immediately on Student Dashboard & API
+       with automatic cache invalidation (no student logout/login required).
+    4. Dec->Jan transition, month rollover, and leap year (Feb 2028) calculate dynamically in Asia/Kolkata.
+    5. Automatic Sunday weekly holidays & deduplicated overlaps stay accurate.
+    6. Unauthorized calendar API requests (/calendar/api/student-calendar/, /calendar/api/check-dates/) return 403.
+    """
+
+    def setUp(self):
+        from staff.models import StaffProfile
+        from students.models import StudentProfile
+
+        self.dept = Department.objects.create(name='Master of Computer Applications', code='MCA')
+        self.hod_user = User.objects.create_user(
+            username='vis_hod', password='Password@123', role=User.Role.HOD, first_name='Dr. Head', last_name='HOD'
+        )
+        StaffProfile.objects.create(user=self.hod_user, department=self.dept, designation='HOD', staff_id='VHOD1')
+
+        self.mentor_user = User.objects.create_user(
+            username='vis_mentor', password='Password@123', role=User.Role.MENTOR, first_name='Mentor', last_name='Vis'
+        )
+        StaffProfile.objects.create(user=self.mentor_user, department=self.dept, designation='Mentor', staff_id='VMEN1')
+
+        self.teacher_user = User.objects.create_user(
+            username='vis_teacher', password='Password@123', role=User.Role.CLASS_TEACHER, first_name='CT', last_name='Vis'
+        )
+        StaffProfile.objects.create(user=self.teacher_user, department=self.dept, designation='Class Teacher', staff_id='VCT1')
+
+        self.student_user = User.objects.create_user(
+            username='vis_student', password='Password@123', role=User.Role.STUDENT, first_name='Student', last_name='Vis'
+        )
+        StudentProfile.objects.create(
+            user=self.student_user, department=self.dept, batch='2026-2028', section='A', roll_number='VIS001',
+            whatsapp_number='9876543210', mentor=self.mentor_user, class_teacher=self.teacher_user,
+        )
+
+    def test_student_dashboard_and_portal_two_month_navigation_and_restrictions(self):
+        from calendar_management.services import get_student_allowed_months
+
+        today = timezone.localdate()
+        cur_ym, next_ym = get_student_allowed_months(today=today)
+        prev_ym = (cur_ym[0] - 1, 12) if cur_ym[1] == 1 else (cur_ym[0], cur_ym[1] - 1)
+        beyond_ym = (next_ym[0] + 1, 1) if next_ym[1] == 12 else (next_ym[0], next_ym[1] + 1)
+
+        self.client.login(username='vis_student', password='Password@123')
+
+        # 1. Default Student Dashboard renders Current Month & required heading
+        dash_cur = self.client.get('/students/')
+        self.assertEqual(dash_cur.status_code, 200)
+        self.assertContains(dash_cur, 'ASM Academic Calendar')
+        self.assertContains(dash_cur, 'Current Month &amp; Next Month')
+        self.assertContains(dash_cur, datetime.date(cur_ym[0], cur_ym[1], 1).strftime('%B %Y'))
+        self.assertContains(dash_cur, 'Sunday')
+
+        # 2. Switching to Next Month works on both Dashboard & /calendar/
+        dash_next = self.client.get(f'/students/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertEqual(dash_next.status_code, 200)
+        self.assertContains(dash_next, datetime.date(next_ym[0], next_ym[1], 1).strftime('%B %Y'))
+        self.assertContains(dash_next, 'Previous Month')
+
+        cal_next = self.client.get(f'/calendar/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertEqual(cal_next.status_code, 200)
+        self.assertContains(cal_next, datetime.date(next_ym[0], next_ym[1], 1).strftime('%B %Y'))
+
+        # 3 & 4. Previous months, beyond-next months, and Year View are strictly rejected (403)
+        self.assertEqual(self.client.get(f'/calendar/?year={prev_ym[0]}&month={prev_ym[1]}').status_code, 403)
+        self.assertEqual(self.client.get(f'/calendar/?year={beyond_ym[0]}&month={beyond_ym[1]}').status_code, 403)
+        self.assertEqual(self.client.get(f'/students/?year={prev_ym[0]}&month={prev_ym[1]}').status_code, 403)
+        self.assertEqual(self.client.get(f'/students/?year={beyond_ym[0]}&month={beyond_ym[1]}').status_code, 403)
+        self.assertEqual(self.client.get('/calendar/?view=year').status_code, 403)
+        self.assertEqual(self.client.get('/students/?view=year').status_code, 403)
+
+    def test_hod_live_publish_edit_delete_reflects_on_student_without_relogin(self):
+        from django.test import Client
+        from calendar_management.services import get_student_allowed_months
+
+        today = timezone.localdate()
+        _, next_ym = get_student_allowed_months(today=today)
+        target_holiday_date = datetime.date(next_ym[0], next_ym[1], 20)
+        if target_holiday_date.weekday() == 6:
+            target_holiday_date = datetime.date(next_ym[0], next_ym[1], 21)
+
+        student_client = Client()
+        hod_client = Client()
+        self.assertTrue(student_client.login(username='vis_student', password='Password@123'))
+        self.assertTrue(hod_client.login(username='vis_hod', password='Password@123'))
+
+        # Initial Student Next Month fetch has no custom holiday yet
+        api_before = student_client.get(f'/calendar/api/student-calendar/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertEqual(api_before.status_code, 200)
+        self.assertEqual(api_before['Cache-Control'], 'no-store, no-cache, must-revalidate, max-age=0')
+        self.assertNotContains(api_before, 'ASM Institutional Celebration')
+
+        # HOD publishes holiday for Next Month
+        pub_resp = hod_client.post('/staff/hod/calendar/', {
+            'holiday_date': target_holiday_date.isoformat(),
+            'holiday_name': 'ASM Institutional Celebration',
+            'holiday_category': 'INSTITUTIONAL',
+            'scope': 'COLLEGE',
+            'description': 'Annual ASM Institution foundation celebration.',
+        }, follow=True)
+        self.assertEqual(pub_resp.status_code, 200)
+        entry = AcademicCalendar.objects.get(holiday_info='ASM Institutional Celebration')
+
+        # Student sees new holiday IMMEDIATELY on Student Dashboard & JSON API WITHOUT re-logging in
+        dash_after_pub = student_client.get(f'/students/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertContains(dash_after_pub, 'ASM Institutional Celebration')
+        self.assertContains(dash_after_pub, 'HOD Approved (Official)')
+        self.assertContains(dash_after_pub, 'Annual ASM Institution foundation celebration.')
+
+        api_after_pub = student_client.get(f'/calendar/api/student-calendar/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertEqual(api_after_pub.status_code, 200)
+        hol_names = [h['primary_name'] for h in api_after_pub.json()['holidays_in_month']]
+        self.assertIn('ASM Institutional Celebration', hol_names)
+
+        # HOD edits holiday title & description -> cache invalidates automatically -> Student sees edited info
+        edit_resp = hod_client.post(f'/staff/hod/calendar/{entry.pk}/edit/', {
+            'holiday_date': target_holiday_date.isoformat(),
+            'holiday_name': 'ASM Foundation Day (Updated)',
+            'holiday_category': 'INSTITUTIONAL',
+            'scope': 'COLLEGE',
+            'description': 'Revised official holiday description by HOD.',
+        }, follow=True)
+        self.assertEqual(edit_resp.status_code, 200)
+
+        dash_after_edit = student_client.get(f'/students/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertContains(dash_after_edit, 'ASM Foundation Day (Updated)')
+        self.assertContains(dash_after_edit, 'Revised official holiday description by HOD.')
+        self.assertNotContains(dash_after_edit, 'ASM Institutional Celebration')
+
+        # HOD deletes holiday -> disappears immediately from Student Dashboard & API without re-login
+        del_resp = hod_client.post(f'/staff/hod/calendar/{entry.pk}/delete/', follow=True)
+        self.assertEqual(del_resp.status_code, 200)
+
+        dash_after_del = student_client.get(f'/students/?year={next_ym[0]}&month={next_ym[1]}')
+        self.assertNotContains(dash_after_del, 'ASM Foundation Day (Updated)')
+
+        api_after_del = student_client.get(f'/calendar/api/student-calendar/?year={next_ym[0]}&month={next_ym[1]}')
+        hol_names_del = [h['primary_name'] for h in api_after_del.json()['holidays_in_month']]
+        self.assertNotIn('ASM Foundation Day (Updated)', hol_names_del)
+
+    def test_december_to_january_rollover_leap_year_and_timezone_boundaries(self):
+        from unittest.mock import patch
+        from calendar_management.services import (
+            build_student_calendar_payload,
+            get_student_allowed_date_range,
+            get_student_allowed_months,
+        )
+
+        # Case A: 31 Dec 2026 -> Dec 2026 & Jan 2027 allowed (with Republic Day on 26 Jan 2027)
+        dec31 = datetime.date(2026, 12, 31)
+        cur_ym, next_ym = get_student_allowed_months(today=dec31)
+        self.assertEqual(cur_ym, (2026, 12))
+        self.assertEqual(next_ym, (2027, 1))
+        jan_payload = build_student_calendar_payload(2027, 1, department=self.dept, today=dec31)
+        jan26_cards = [h for h in jan_payload['holidays_in_month'] if h['date'] == datetime.date(2027, 1, 26)]
+        self.assertEqual(len(jan26_cards), 1)
+        self.assertEqual(jan26_cards[0]['primary_name'], 'Republic Day')
+
+        # Case B: 1 Jan 2027 -> Jan 2027 & Feb 2027 allowed (Dec 2026 no longer allowed)
+        with patch('django.utils.timezone.localdate', return_value=datetime.date(2027, 1, 1)):
+            self.client.login(username='vis_student', password='Password@123')
+            self.assertEqual(self.client.get('/calendar/?year=2026&month=12').status_code, 403)
+            self.assertEqual(self.client.get('/calendar/?year=2027&month=1').status_code, 200)
+            self.assertEqual(self.client.get('/calendar/?year=2027&month=2').status_code, 200)
+            self.assertEqual(self.client.get('/calendar/?year=2027&month=3').status_code, 403)
+            self.client.logout()
+
+        # Case C: Leap Year Feb 2028 (29 days)
+        start_d, end_d = get_student_allowed_date_range(today=datetime.date(2028, 1, 15))
+        self.assertEqual(start_d, datetime.date(2028, 1, 1))
+        self.assertEqual(end_d, datetime.date(2028, 2, 29))
+
+    def test_unauthorized_student_calendar_api_requests_rejected(self):
+        from calendar_management.services import get_student_allowed_months
+
+        today = timezone.localdate()
+        cur_ym, next_ym = get_student_allowed_months(today=today)
+        prev_ym = (cur_ym[0] - 1, 12) if cur_ym[1] == 1 else (cur_ym[0], cur_ym[1] - 1)
+        beyond_ym = (next_ym[0] + 1, 1) if next_ym[1] == 12 else (next_ym[0], next_ym[1] + 1)
+
+        # Unauthenticated rejected (302 redirect to login)
+        self.assertEqual(self.client.get('/calendar/api/student-calendar/').status_code, 302)
+
+        # Authenticated student rejected with 403 on unauthorized API calls
+        self.client.login(username='vis_student', password='Password@123')
+        self.assertEqual(
+            self.client.get(f'/calendar/api/student-calendar/?year={prev_ym[0]}&month={prev_ym[1]}').status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(f'/calendar/api/student-calendar/?year={beyond_ym[0]}&month={beyond_ym[1]}').status_code,
+            403,
+        )
+        self.assertEqual(self.client.get('/calendar/api/student-calendar/?view=year').status_code, 403)
+
+        # Date range inspection API also rejects past or beyond-next-month dates for students
+        past_day = datetime.date(prev_ym[0], prev_ym[1], 10).isoformat()
+        future_day = datetime.date(beyond_ym[0], beyond_ym[1], 10).isoformat()
+        self.assertEqual(
+            self.client.get(f'/calendar/api/check-dates/?from_date={past_day}&to_date={past_day}').status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(f'/calendar/api/check-dates/?from_date={future_day}&to_date={future_day}').status_code,
+            403,
+        )
+        self.client.logout()
+
+        # Mentor can access unrestricted calendar months & Year View without mutation rights
+        self.client.login(username='vis_mentor', password='Password@123')
+        self.assertEqual(self.client.get(f'/calendar/?year={beyond_ym[0]}&month={beyond_ym[1]}').status_code, 200)
+        self.assertEqual(self.client.get('/calendar/?view=year').status_code, 200)
+        self.assertEqual(self.client.post('/calendar/', {'holiday_date': datetime.date(next_ym[0], next_ym[1], 15).isoformat(), 'holiday_name': 'Blocked', 'scope': 'COLLEGE'}).status_code, 403)
+
 
