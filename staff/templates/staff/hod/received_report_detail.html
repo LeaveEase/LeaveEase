@@ -1,0 +1,137 @@
+{% extends "staff/hod/base_hod.html" %}
+
+{% block title %}{{ page_heading }} – LeaveEase{% endblock %}
+{% block page_title %}{{ page_heading }}{% endblock %}
+
+{% block content %}
+<div style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+    <a href="{% url 'staff:hod_received_reports' %}" class="btn btn--outline btn--sm">&larr; Back to Monthly Reports Received</a>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        {% if submission.report_file %}
+            <a href="{% url 'staff:report_submission_download' submission.pk %}" class="btn btn--primary btn--sm">
+                &#128221; Download Submitted Word Report (.docx)
+            </a>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Report Metadata & HOD Review Decision Card -->
+<div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; align-items: start; margin-bottom: 24px;">
+    <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;">
+            <h3 class="card__title" style="margin: 0;">Submission Overview (v{{ submission.version }})</h3>
+            <span class="badge {% if submission.status == 'REVIEWED' %}badge--approved{% elif submission.status == 'REVISION_REQUESTED' %}badge--rejected{% else %}badge--info{% endif %}" style="font-size: 0.84rem; padding: 5px 12px;">
+                {{ submission.get_status_display }}
+            </span>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Submitted By</label>
+                <p><strong>{{ submission.submitted_by.get_full_name|default:submission.submitted_by.username }}</strong> ({{ submission.get_staff_role_display }})</p>
+            </div>
+            <div class="form-group">
+                <label>Staff ID &amp; Department</label>
+                <p><code>{{ submission.submitted_by.staff_profile.staff_id|default:"—" }}</code> &bull; {{ submission.department.code|default:"All" }}</p>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Reporting Period</label>
+                <p><strong>{{ submission.reporting_period_label }}</strong> ({{ submission.get_report_scope_display }})</p>
+            </div>
+            <div class="form-group">
+                <label>Submitted At</label>
+                <p>{% if submission.submitted_at %}{{ submission.submitted_at|date:"d M Y, h:i A" }}{% else %}&mdash;{% endif %}</p>
+            </div>
+        </div>
+        {% if submission.staff_remarks %}
+        <div class="form-group" style="margin-bottom: 0;">
+            <label>Staff Submission Remarks</label>
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 12px; border-radius: 6px; font-size: 0.85rem;">
+                {{ submission.staff_remarks }}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- HOD Review Form (Never Alters Historical Mentor/CT Decisions) -->
+    <div class="card">
+        <h3 class="card__title" style="margin: 0 0 6px 0;">HOD Review &amp; Remarks</h3>
+        <p style="font-size: 0.8rem; color: var(--color-gray-500); margin-bottom: 12px;">
+            Review this submission and record feedback. Historical Mentor and Class Teacher decisions remain immutable.
+        </p>
+
+        <form method="post" action="">
+            {% csrf_token %}
+            <div class="form-group">
+                <label for="id_hod_remarks">HOD Review Remarks</label>
+                <textarea id="id_hod_remarks" name="hod_remarks" rows="3" class="form-textarea" placeholder="Enter verification notes or revision instructions...">{{ submission.hod_remarks }}</textarea>
+            </div>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button type="submit" name="review_action" value="mark_reviewed" class="btn btn--primary">
+                    &#10003; Mark Report as Reviewed
+                </button>
+                <button type="submit" name="review_action" value="request_revision" class="btn btn--outline" style="color: var(--color-danger); border-color: var(--color-danger);">
+                    Request Corrected Report
+                </button>
+            </div>
+        </form>
+        {% if submission.reviewed_by %}
+        <div style="margin-top: 12px; font-size: 0.78rem; color: var(--color-gray-500);">
+            Last reviewed by <strong>{{ submission.reviewed_by.get_full_name|default:submission.reviewed_by.username }}</strong>
+            on {{ submission.reviewed_at|date:"d M Y, h:i A" }}.
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Version History for This Staff & Reporting Period -->
+{% if version_history %}
+<div class="card" style="margin-bottom: 24px;">
+    <h3 class="card__title" style="margin-bottom: 10px;">Submission Version History ({{ version_history|length }})</h3>
+    <div class="table-wrapper table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Version</th>
+                    <th>Status</th>
+                    <th>Submitted At</th>
+                    <th>Apps / Appr / Rej</th>
+                    <th>HOD Remarks</th>
+                    <th>Document</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ver in version_history %}
+                <tr>
+                    <td>
+                        <strong>v{{ ver.version }}</strong>
+                        {% if ver.pk == submission.pk %}<span class="badge badge--info" style="font-size: 0.68rem;">Viewing</span>{% endif %}
+                    </td>
+                    <td><span class="badge badge--info">{{ ver.get_status_display }}</span></td>
+                    <td><small>{% if ver.submitted_at %}{{ ver.submitted_at|date:"d M Y, h:i A" }}{% else %}&mdash;{% endif %}</small></td>
+                    <td><small>{{ ver.total_applications }} / {{ ver.approved_count }} / {{ ver.rejected_count }}</small></td>
+                    <td><small>{{ ver.hod_remarks|default:"—" }}</small></td>
+                    <td>
+                        <div style="display: flex; gap: 6px;">
+                            {% if ver.pk != submission.pk %}
+                                <a href="{% url 'staff:hod_received_report_detail' ver.pk %}" class="btn btn--outline btn--sm">Inspect</a>
+                            {% endif %}
+                            {% if ver.report_file %}
+                                <a href="{% url 'staff:report_submission_download' ver.pk %}" class="btn btn--outline btn--sm">Download .docx</a>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<!-- Live Analytics, Charts & Student Records Within Report Scope -->
+{% include "staff/leave_records/_report_analytics_and_charts.html" %}
+{% include "staff/leave_records/_student_records_table.html" with detail_url_name='staff:hod_application_detail' %}
+{% endblock %}

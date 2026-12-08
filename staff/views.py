@@ -24,6 +24,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
 from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
@@ -50,14 +51,24 @@ from calendar_management.views import (
     handle_hod_reject_holiday,
     handle_hod_sunday_working_day,
 )
-from leave_management.models import LeaveApplication, LeaveDocument, Approval
+from leave_management.charts import build_report_charts
+from leave_management.docx_reports import (
+    build_docx_http_response,
+    build_leave_report_docx_bytes,
+    build_leave_report_pdf_bytes,
+    build_pdf_http_response,
+)
+from leave_management.models import Approval, LeaveApplication, LeaveDocument, MonthlyLeaveReportSubmission
 from leave_management.services import (
     build_period_leave_report,
     export_leave_report_response,
     get_filtered_leave_records,
     get_month_bounds,
+    get_staff_report_submission_history,
     get_three_month_sequence,
     parse_month_year,
+    resolve_hod_department,
+    save_staff_monthly_report_submission,
 )
 from staff.forms import (
     AcademicCalendarForm,
@@ -203,6 +214,71 @@ def _render_rejected_records(request, scope):
     return render(request, cfg['rejected_template'], context)
 
 
+def _resolve_report_variant(scope: str, *, is_three_month: bool) -> str:
+    if scope == 'MENTOR':
+        return 'MENTOR_THREE_MONTH' if is_three_month else 'MENTOR_MONTHLY'
+    if scope == 'CLASS_TEACHER':
+        return 'CLASS_TEACHER_THREE_MONTH' if is_three_month else 'CLASS_TEACHER_MONTHLY'
+    return 'HOD_THREE_MONTH' if is_three_month else 'HOD_MONTHLY'
+
+
+def _resolve_report_heading(scope: str, *, is_three_month: bool, period_label: str) -> str:
+    if is_three_month:
+        if scope == 'HOD':
+            return f'Department Consolidated Three-Month Leave Report ({period_label})'
+        if scope == 'CLASS_TEACHER':
+            return f'Class Three-Month Leave Report ({period_label})'
+        return f'Three-Month Leave Report ({period_label})'
+    if scope == 'HOD':
+        return f'Department Consolidated Monthly Leave Report ({period_label})'
+    if scope == 'CLASS_TEACHER':
+        return f'Monthly Class Leave Report ({period_label})'
+    return f'Monthly Leave Report ({period_label})'
+
+
+def _export_report_response(request, report, scope: str, *, is_three_month: bool, period_label: str, filename_stem: str, export_fmt: str):
+    dept_name = 'All Departments'
+    sp = _get_mentor_profile(request.user)
+    if request.GET.get('department') and report.get('departments'):
+        for d in report['departments']:
+            if str(d.pk) == str(request.GET.get('department')):
+                dept_name = d.name
+                break
+    elif sp and sp.department:
+        dept_name = sp.department.name
+
+    variant = _resolve_report_variant(scope, is_three_month=is_three_month)
+    prepared_by = request.user.get_full_name() or request.user.username
+
+    if export_fmt in ('word', 'docx'):
+        docx_bytes = build_leave_report_docx_bytes(
+            report_data=report,
+            variant=variant,
+            prepared_by_name=prepared_by,
+            department_name=dept_name,
+            reporting_period_label=period_label,
+        )
+        return build_docx_http_response(docx_bytes, filename_stem=filename_stem)
+
+    if export_fmt == 'pdf':
+        pdf_bytes = build_leave_report_pdf_bytes(
+            report_data=report,
+            variant=variant,
+            prepared_by_name=prepared_by,
+            department_name=dept_name,
+            reporting_period_label=period_label,
+        )
+        return build_pdf_http_response(pdf_bytes, filename_stem=filename_stem)
+
+    title = _resolve_report_heading(scope, is_three_month=is_three_month, period_label=period_label)
+    return export_leave_report_response(
+        report,
+        report_title=title,
+        filename_stem=filename_stem,
+        export_format=export_fmt,
+    )
+
+
 def _render_monthly_report(request, scope):
     cfg = LEAVE_NAV_CONFIG[scope]
     selected_month, selected_year = parse_month_year(request.GET.get('month'), request.GET.get('year'))
@@ -217,6 +293,9 @@ def _render_monthly_report(request, scope):
     }]
 
     status_filter = request.GET.get('status', '').strip()
+    category_filter = request.GET.get('category', 'ALL').strip().upper()
+    section_filter = request.GET.get('section', '').strip()
+    sort_by = request.GET.get('sort', 'newest').strip()
     student_query = request.GET.get('q', '').strip()
     department_id = request.GET.get('department', '').strip()
     export_fmt = request.GET.get('export', '').strip().lower()
@@ -227,6 +306,9 @@ def _render_monthly_report(request, scope):
         months_meta=months_meta,
         student_query=student_query,
         status_filter=status_filter,
+        category_filter=category_filter,
+        section_filter=section_filter,
+        sort_by=sort_by,
         department_id=department_id,
         page_number=request.GET.get('page', 1),
         per_page=20,
@@ -234,29 +316,60 @@ def _render_monthly_report(request, scope):
     )
     month_label = start_d.strftime('%B %Y')
 
-    if export_fmt in ('csv', 'excel', 'xls', 'xlsx'):
+    if export_fmt in ('word', 'docx', 'pdf', 'csv', 'excel', 'xls', 'xlsx'):
         filename_stem = f"leave_monthly_report_{scope.lower()}_{selected_year}_{selected_month:02d}"
-        return export_leave_report_response(
+        return _export_report_response(
+            request,
             report,
-            report_title=f"Monthly Leave Report - {month_label}",
+            scope,
+            is_three_month=False,
+            period_label=month_label,
             filename_stem=filename_stem,
-            export_format=export_fmt,
+            export_fmt=export_fmt,
+        )
+
+    charts = build_report_charts(report, is_three_month=False)
+    latest_submission = None
+    version_history = []
+    submit_url_name = ''
+    if scope in ('MENTOR', 'CLASS_TEACHER'):
+        latest_submission, version_history = get_staff_report_submission_history(
+            request.user,
+            scope,
+            selected_year,
+            selected_month,
+            MonthlyLeaveReportSubmission.ReportScope.MONTHLY,
+        )
+        submit_url_name = (
+            'staff:mentor_monthly_report_submit'
+            if scope == 'MENTOR'
+            else 'staff:teacher_monthly_report_submit'
         )
 
     context = {
         'base_template': cfg['base_template'],
         'nav_urls': cfg['nav_urls'],
         'role_scope_label': cfg['role_scope_label'],
+        'scope_code': scope,
         'detail_url_name': cfg['detail_url_name'],
         'report': report,
+        'charts': charts,
+        'latest_submission': latest_submission,
+        'version_history': version_history,
+        'submit_url_name': submit_url_name,
         'selected_month': selected_month,
         'selected_year': selected_year,
         'selected_month_label': month_label,
         'status_filter': status_filter,
+        'category_filter': category_filter,
+        'section_filter': section_filter,
+        'sort_by': sort_by,
         'student_query': student_query,
         'department_id': department_id,
-        'filter_querystring': _build_filter_querystring(request, ['month', 'year', 'status', 'q', 'department']),
-        'page_heading': f'Monthly Leave Report ({month_label})',
+        'filter_querystring': _build_filter_querystring(
+            request, ['month', 'year', 'status', 'category', 'section', 'sort', 'q', 'department']
+        ),
+        'page_heading': _resolve_report_heading(scope, is_three_month=False, period_label=month_label),
         'active_section': 'monthly_report',
     }
     return render(request, 'staff/leave_records/monthly_report.html', context)
@@ -265,7 +378,6 @@ def _render_monthly_report(request, scope):
 def _render_three_month_report(request, scope):
     cfg = LEAVE_NAV_CONFIG[scope]
     today = timezone.localdate()
-    # Default starting month is 2 months prior so the 3-month window ends in current month
     default_m0 = (today.month - 1) - 2
     default_year = today.year + (default_m0 // 12)
     default_month = (default_m0 % 12) + 1
@@ -280,6 +392,9 @@ def _render_three_month_report(request, scope):
     range_label = f"{months_meta[0]['label']} to {months_meta[-1]['label']}"
 
     status_filter = request.GET.get('status', '').strip()
+    category_filter = request.GET.get('category', 'ALL').strip().upper()
+    section_filter = request.GET.get('section', '').strip()
+    sort_by = request.GET.get('sort', 'newest').strip()
     student_query = request.GET.get('q', '').strip()
     department_id = request.GET.get('department', '').strip()
     export_fmt = request.GET.get('export', '').strip().lower()
@@ -290,42 +405,171 @@ def _render_three_month_report(request, scope):
         months_meta=months_meta,
         student_query=student_query,
         status_filter=status_filter,
+        category_filter=category_filter,
+        section_filter=section_filter,
+        sort_by=sort_by,
         department_id=department_id,
         page_number=request.GET.get('page', 1),
         per_page=20,
         paginate=not bool(export_fmt),
     )
 
-    if export_fmt in ('csv', 'excel', 'xls', 'xlsx'):
+    if export_fmt in ('word', 'docx', 'pdf', 'csv', 'excel', 'xls', 'xlsx'):
         end_m = months_meta[-1]
         filename_stem = (
             f"leave_3month_report_{scope.lower()}_"
             f"{selected_year}_{selected_month:02d}_to_{end_m['year']}_{end_m['month']:02d}"
         )
-        return export_leave_report_response(
+        return _export_report_response(
+            request,
             report,
-            report_title=f"Three-Month Leave Report - {range_label}",
+            scope,
+            is_three_month=True,
+            period_label=range_label,
             filename_stem=filename_stem,
-            export_format=export_fmt,
+            export_fmt=export_fmt,
+        )
+
+    charts = build_report_charts(report, is_three_month=True)
+    latest_submission = None
+    version_history = []
+    submit_url_name = ''
+    if scope in ('MENTOR', 'CLASS_TEACHER'):
+        latest_submission, version_history = get_staff_report_submission_history(
+            request.user,
+            scope,
+            selected_year,
+            selected_month,
+            MonthlyLeaveReportSubmission.ReportScope.THREE_MONTH,
+        )
+        submit_url_name = (
+            'staff:mentor_three_month_report_submit'
+            if scope == 'MENTOR'
+            else 'staff:teacher_three_month_report_submit'
         )
 
     context = {
         'base_template': cfg['base_template'],
         'nav_urls': cfg['nav_urls'],
         'role_scope_label': cfg['role_scope_label'],
+        'scope_code': scope,
         'detail_url_name': cfg['detail_url_name'],
         'report': report,
+        'charts': charts,
+        'latest_submission': latest_submission,
+        'version_history': version_history,
+        'submit_url_name': submit_url_name,
         'selected_month': selected_month,
         'selected_year': selected_year,
         'range_label': range_label,
         'status_filter': status_filter,
+        'category_filter': category_filter,
+        'section_filter': section_filter,
+        'sort_by': sort_by,
         'student_query': student_query,
         'department_id': department_id,
-        'filter_querystring': _build_filter_querystring(request, ['month', 'year', 'status', 'q', 'department']),
-        'page_heading': 'Three-Month Leave Report',
+        'filter_querystring': _build_filter_querystring(
+            request, ['month', 'year', 'status', 'category', 'section', 'sort', 'q', 'department']
+        ),
+        'page_heading': _resolve_report_heading(scope, is_three_month=True, period_label=range_label),
         'active_section': 'three_month_report',
     }
     return render(request, 'staff/leave_records/three_month_report.html', context)
+
+
+def _handle_staff_report_submission(request, scope: str, *, is_three_month: bool = False):
+    """Generates versioned .docx institutional report and optionally submits/resubmits it to HOD."""
+    selected_month, selected_year = parse_month_year(request.POST.get('month'), request.POST.get('year'))
+    action = (request.POST.get('action') or 'generate').strip().lower()
+    if action not in ('generate', 'submit'):
+        action = 'generate'
+    staff_remarks = (request.POST.get('staff_remarks') or '').strip()
+
+    if is_three_month:
+        months_meta = get_three_month_sequence(selected_year, selected_month)
+        period_label = f"{months_meta[0]['label']} to {months_meta[-1]['label']}"
+        report_scope = MonthlyLeaveReportSubmission.ReportScope.THREE_MONTH
+        redirect_name = 'staff:mentor_three_month_report' if scope == 'MENTOR' else 'staff:teacher_three_month_report'
+    else:
+        start_d, end_d = get_month_bounds(selected_year, selected_month)
+        months_meta = [{
+            'year': selected_year,
+            'month': selected_month,
+            'label': start_d.strftime('%B %Y'),
+            'short_label': start_d.strftime('%b %Y'),
+            'start_date': start_d,
+            'end_date': end_d,
+        }]
+        period_label = start_d.strftime('%B %Y')
+        report_scope = MonthlyLeaveReportSubmission.ReportScope.MONTHLY
+        redirect_name = 'staff:mentor_monthly_report' if scope == 'MENTOR' else 'staff:teacher_monthly_report'
+
+    report = build_period_leave_report(
+        request.user,
+        scope,
+        months_meta=months_meta,
+        paginate=False,
+    )
+    sp = _get_mentor_profile(request.user)
+    dept_name = sp.department.name if sp and sp.department else 'ASM Institution'
+    prepared_by = request.user.get_full_name() or request.user.username
+
+    latest_prev, _ = get_staff_report_submission_history(
+        request.user, scope, selected_year, selected_month, report_scope
+    )
+    submitted_statuses = {
+        MonthlyLeaveReportSubmission.SubmissionStatus.SUBMITTED,
+        MonthlyLeaveReportSubmission.SubmissionStatus.RECEIVED,
+        MonthlyLeaveReportSubmission.SubmissionStatus.REVIEWED,
+        MonthlyLeaveReportSubmission.SubmissionStatus.REVISION_REQUESTED,
+        MonthlyLeaveReportSubmission.SubmissionStatus.RESUBMITTED,
+    }
+    if latest_prev and latest_prev.status not in submitted_statuses:
+        next_ver = latest_prev.version
+    elif latest_prev:
+        next_ver = latest_prev.version + 1
+    else:
+        next_ver = 1
+
+    scope_tag = '3month' if is_three_month else 'monthly'
+    ver_label = f"Version {next_ver} ({'Submitted' if action == 'submit' else 'Generated Draft'})"
+    docx_bytes = build_leave_report_docx_bytes(
+        report_data=report,
+        variant=_resolve_report_variant(scope, is_three_month=is_three_month),
+        prepared_by_name=prepared_by,
+        department_name=dept_name,
+        reporting_period_label=period_label,
+        version_label=ver_label,
+        staff_remarks=staff_remarks,
+    )
+    filename = f"leave_{scope_tag}_{scope.lower()}_{request.user.username}_{selected_year}_{selected_month:02d}_v{next_ver}.docx"
+
+    sub = save_staff_monthly_report_submission(
+        user=request.user,
+        staff_role=scope,
+        year=selected_year,
+        month=selected_month,
+        report_scope=report_scope,
+        action=action,
+        staff_remarks=staff_remarks,
+        docx_bytes=docx_bytes,
+        filename=filename,
+        report_data=report,
+    )
+
+    if action == 'submit':
+        messages.success(
+            request,
+            f"Report v{sub.version} for {period_label} submitted successfully to HOD ({sub.get_status_display()})."
+        )
+    else:
+        messages.success(
+            request,
+            f"Word report (.docx) v{sub.version} generated for {period_label}. You can review/download it or click Submit Report to HOD."
+        )
+
+    from django.urls import reverse
+    return redirect(f"{reverse(redirect_name)}?month={selected_month}&year={selected_year}#submit-hod")
 
 
 # ---------------------------------------------------------------------------
@@ -436,9 +680,25 @@ def mentor_monthly_report(request):
 
 @login_required
 @role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
+@require_POST
+def mentor_monthly_report_submit(request):
+    """Generate Word report draft or Submit/Resubmit Mentor Monthly Report to HOD."""
+    return _handle_staff_report_submission(request, 'MENTOR', is_three_month=False)
+
+
+@login_required
+@role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
 def mentor_three_month_report(request):
     """Mentor Three-Month Leave Report scoped strictly to assigned mentored students."""
     return _render_three_month_report(request, 'MENTOR')
+
+
+@login_required
+@role_required(User.Role.MENTOR, User.Role.CLASS_TEACHER)
+@require_POST
+def mentor_three_month_report_submit(request):
+    """Generate/Submit Mentor Three-Month Leave Report version."""
+    return _handle_staff_report_submission(request, 'MENTOR', is_three_month=True)
 
 
 # ---------------------------------------------------------------------------
@@ -839,9 +1099,25 @@ def teacher_monthly_report(request):
 
 @login_required
 @role_required(User.Role.CLASS_TEACHER)
+@require_POST
+def teacher_monthly_report_submit(request):
+    """Generate Word report draft or Submit/Resubmit Class Teacher Monthly Report to HOD."""
+    return _handle_staff_report_submission(request, 'CLASS_TEACHER', is_three_month=False)
+
+
+@login_required
+@role_required(User.Role.CLASS_TEACHER)
 def teacher_three_month_report(request):
     """Class Teacher Three-Month Leave Report scoped strictly to assigned students."""
     return _render_three_month_report(request, 'CLASS_TEACHER')
+
+
+@login_required
+@role_required(User.Role.CLASS_TEACHER)
+@require_POST
+def teacher_three_month_report_submit(request):
+    """Generate/Submit Class Teacher Three-Month Leave Report version."""
+    return _handle_staff_report_submission(request, 'CLASS_TEACHER', is_three_month=True)
 
 
 @login_required
@@ -2182,5 +2458,220 @@ def hod_reports(request):
         'active_section': 'reports',
     }
     return render(request, 'staff/hod/reports.html', context)
+
+
+# ---------------------------------------------------------------------------
+# Module 3 & 4: Secure Report Download + HOD Monthly Reports Received & Review
+# ---------------------------------------------------------------------------
+
+def _assert_hod_can_access_submission(user: User, sub: MonthlyLeaveReportSubmission):
+    if user.role != User.Role.HOD and not user.is_superuser:
+        raise PermissionDenied("Only Head of Department may review submitted staff reports.")
+    hod_dept = resolve_hod_department(user)
+    if hod_dept and not user.is_superuser and sub.department_id and sub.department_id != hod_dept.id:
+        raise PermissionDenied("You cannot access monthly report submissions from another department.")
+
+
+@login_required
+def report_submission_download(request, pk):
+    """
+    Secure download endpoint for generated/submitted .docx monthly leave reports.
+    Allows only the report author OR authorized HOD in that department (403 otherwise).
+    """
+    sub = get_object_or_404(MonthlyLeaveReportSubmission.objects.select_related('submitted_by', 'department'), pk=pk)
+
+    is_owner = (sub.submitted_by_id == request.user.pk)
+    is_authorized_hod = False
+    if request.user.role == User.Role.HOD or request.user.is_superuser:
+        hod_dept = resolve_hod_department(request.user)
+        if request.user.is_superuser or not hod_dept or not sub.department_id or sub.department_id == hod_dept.id:
+            is_authorized_hod = True
+
+    if not (is_owner or is_authorized_hod):
+        return HttpResponseForbidden("You do not have permission to download this leave report.")
+
+    if sub.report_file and sub.report_file.name:
+        return build_protected_file_response(
+            sub.report_file,
+            default_mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            as_attachment=True,
+            filename=sub.report_filename or f'leave_report_v{sub.version}.docx',
+            not_found_message='Generated report file could not be found.',
+            request=request,
+        )
+    return HttpResponseForbidden('Report document file is not generated yet.')
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_received_reports(request):
+    """
+    Module 4: HOD Monthly Reports Received management view.
+    Lists submitted monthly/3-month reports from authorized Mentors & Class Teachers.
+    """
+    hod_dept = resolve_hod_department(request.user)
+    qs = (
+        MonthlyLeaveReportSubmission.objects
+        .select_related('submitted_by', 'submitted_by__staff_profile', 'department', 'reviewed_by')
+        .exclude(status__in=[
+            MonthlyLeaveReportSubmission.SubmissionStatus.NOT_GENERATED,
+            MonthlyLeaveReportSubmission.SubmissionStatus.DRAFT,
+            MonthlyLeaveReportSubmission.SubmissionStatus.GENERATED,
+        ])
+    )
+    if hod_dept and not request.user.is_superuser:
+        qs = qs.filter(department=hod_dept)
+
+    raw_month = request.GET.get('month', '').strip()
+    raw_year = request.GET.get('year', '').strip()
+    role_filter = request.GET.get('role', '').strip().upper()
+    status_filter = request.GET.get('status', '').strip().upper()
+    staff_query = request.GET.get('q', '').strip()
+    department_id = request.GET.get('department', '').strip()
+    show_versions = request.GET.get('versions', 'latest').strip().lower()
+
+    if show_versions != 'all':
+        qs = qs.filter(is_latest=True)
+    if raw_month.isdigit():
+        qs = qs.filter(reporting_month=int(raw_month))
+    if raw_year.isdigit():
+        qs = qs.filter(reporting_year=int(raw_year))
+    if role_filter in ('MENTOR', 'CLASS_TEACHER'):
+        qs = qs.filter(staff_role=role_filter)
+    if status_filter in dict(MonthlyLeaveReportSubmission.SubmissionStatus.choices):
+        qs = qs.filter(status=status_filter)
+    if department_id and (request.user.is_superuser or not hod_dept):
+        try:
+            qs = qs.filter(department_id=int(department_id))
+        except ValueError:
+            pass
+    if staff_query:
+        qs = qs.filter(
+            Q(submitted_by__first_name__icontains=staff_query)
+            | Q(submitted_by__last_name__icontains=staff_query)
+            | Q(submitted_by__username__icontains=staff_query)
+            | Q(submitted_by__staff_profile__staff_id__icontains=staff_query)
+        )
+
+    paginator = Paginator(qs.order_by('-submitted_at', '-reporting_year', '-reporting_month', '-version'), 15)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    from leave_management.services import MONTH_CHOICES, get_year_choices
+    departments = (
+        Department.objects.all().order_by('name')
+        if (request.user.is_superuser or hod_dept is None)
+        else [hod_dept]
+    )
+
+    context = {
+        'page_heading': 'Monthly Reports Received from Mentors & Class Teachers',
+        'active_section': 'received_reports',
+        'submissions_page': page_obj,
+        'total_received_count': paginator.count,
+        'month_choices': MONTH_CHOICES,
+        'year_choices': get_year_choices(),
+        'departments': departments,
+        'can_filter_department': request.user.is_superuser or hod_dept is None,
+        'status_choices': [
+            (k, v) for k, v in MonthlyLeaveReportSubmission.SubmissionStatus.choices
+            if k not in ('NOT_GENERATED', 'DRAFT', 'GENERATED')
+        ],
+        'selected_month': raw_month,
+        'selected_year': raw_year,
+        'role_filter': role_filter,
+        'status_filter': status_filter,
+        'staff_query': staff_query,
+        'department_id': department_id,
+        'show_versions': show_versions,
+    }
+    return render(request, 'staff/hod/received_reports.html', context)
+
+
+@login_required
+@role_required(User.Role.HOD)
+def hod_received_report_detail(request, pk):
+    """
+    HOD Review page for an individual Mentor or Class Teacher monthly report submission.
+    HOD can view student-wise records, download .docx, inspect prior versions,
+    and Mark as Reviewed or Request Revision (never altering historical Approval records).
+    """
+    sub = get_object_or_404(
+        MonthlyLeaveReportSubmission.objects.select_related(
+            'submitted_by', 'submitted_by__staff_profile', 'department', 'reviewed_by'
+        ),
+        pk=pk,
+    )
+    _assert_hod_can_access_submission(request.user, sub)
+
+    if request.method == 'POST':
+        review_action = (request.POST.get('review_action') or '').strip().lower()
+        hod_remarks = (request.POST.get('hod_remarks') or '').strip()
+
+        if review_action == 'mark_reviewed':
+            sub.status = MonthlyLeaveReportSubmission.SubmissionStatus.REVIEWED
+            sub.reviewed_by = request.user
+            sub.reviewed_at = timezone.now()
+            sub.hod_remarks = hod_remarks or 'Report reviewed by Head of Department.'
+            sub.save()
+            messages.success(request, f'Report v{sub.version} marked as Reviewed by HOD.')
+            return redirect('staff:hod_received_report_detail', pk=sub.pk)
+        elif review_action == 'request_revision':
+            if not hod_remarks:
+                messages.error(request, 'Please enter HOD review remarks explaining the revision required.')
+            else:
+                sub.status = MonthlyLeaveReportSubmission.SubmissionStatus.REVISION_REQUESTED
+                sub.reviewed_by = request.user
+                sub.reviewed_at = timezone.now()
+                sub.hod_remarks = hod_remarks
+                sub.save()
+                messages.warning(request, f'Revision requested for report v{sub.version}. Staff can now submit a revised version.')
+                return redirect('staff:hod_received_report_detail', pk=sub.pk)
+    else:
+        if sub.status in (
+            MonthlyLeaveReportSubmission.SubmissionStatus.SUBMITTED,
+            MonthlyLeaveReportSubmission.SubmissionStatus.RESUBMITTED,
+        ):
+            sub.status = MonthlyLeaveReportSubmission.SubmissionStatus.RECEIVED
+            sub.save(update_fields=['status', 'updated_at'])
+
+    if sub.report_scope == MonthlyLeaveReportSubmission.ReportScope.THREE_MONTH:
+        months_meta = get_three_month_sequence(sub.reporting_year, sub.reporting_month)
+        is_three_month = True
+    else:
+        start_d, end_d = get_month_bounds(sub.reporting_year, sub.reporting_month)
+        months_meta = [{
+            'year': sub.reporting_year,
+            'month': sub.reporting_month,
+            'label': start_d.strftime('%B %Y'),
+            'short_label': start_d.strftime('%b %Y'),
+            'start_date': start_d,
+            'end_date': end_d,
+        }]
+        is_three_month = False
+
+    report = build_period_leave_report(
+        sub.submitted_by,
+        sub.staff_role,
+        months_meta=months_meta,
+        paginate=False,
+    )
+    charts = build_report_charts(report, is_three_month=is_three_month)
+    _, version_history = get_staff_report_submission_history(
+        sub.submitted_by,
+        sub.staff_role,
+        sub.reporting_year,
+        sub.reporting_month,
+        sub.report_scope,
+    )
+
+    context = {
+        'page_heading': f'Review Report – {sub.submitted_by.get_full_name() or sub.submitted_by.username} ({sub.reporting_period_label})',
+        'active_section': 'received_reports',
+        'submission': sub,
+        'report': report,
+        'charts': charts,
+        'version_history': version_history,
+    }
+    return render(request, 'staff/hod/received_report_detail.html', context)
 
 

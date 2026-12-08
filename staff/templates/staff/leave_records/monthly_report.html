@@ -6,64 +6,106 @@
 {% block content %}
 {% include "staff/leave_records/_nav_tabs.html" %}
 
-<!-- Filter & Export Card -->
+<!-- Filter & Exports Card -->
 <div class="card" style="margin-bottom: 24px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
         <div>
             <h2 style="font-size: 1.25rem; font-weight: 700; margin: 0 0 4px 0;">
-                Monthly Leave Report &mdash; {{ selected_month_label }}
+                {% if scope_code == 'HOD' %}
+                    Department Consolidated Monthly Leave Report &mdash; {{ selected_month_label }}
+                {% elif scope_code == 'CLASS_TEACHER' %}
+                    Monthly Class Leave Report &mdash; {{ selected_month_label }}
+                {% else %}
+                    Monthly Leave Report &mdash; {{ selected_month_label }}
+                {% endif %}
             </h2>
             <p style="font-size: 0.85rem; color: var(--color-gray-500); margin: 0;">
                 Reporting Period: <strong>{{ report.period_start|date:"d M Y" }}</strong> to <strong>{{ report.period_end|date:"d M Y" }}</strong>
-                &bull; Each leave application is counted once (no duplicate counting across approval stages).
+                &bull; Students Covered: <strong>{{ report.summary.students_covered_count }}</strong>
+                &bull; Zero duplicate counting across approval stages.
             </p>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=csv" class="btn btn--outline btn--sm">
-                &#128196; Export CSV
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=docx" class="btn btn--primary btn--sm">
+                &#128221; Download Word (.docx)
             </a>
-            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=excel" class="btn btn--primary btn--sm">
-                &#128202; Export Excel
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=pdf" class="btn btn--outline btn--sm">
+                &#128196; Download PDF
+            </a>
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=csv" class="btn btn--outline btn--sm">
+                Export CSV
+            </a>
+            <a href="?{% if filter_querystring %}{{ filter_querystring }}&amp;{% endif %}export=excel" class="btn btn--outline btn--sm">
+                Export Excel
             </a>
         </div>
     </div>
 
-    <form method="get" action="" style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
-        <div style="min-width: 150px;">
-            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Month</label>
+    <form method="get" action="" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+        <div style="min-width: 140px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Month</label>
             <select name="month" class="form-select" style="width: 100%;">
                 {% for m_num, m_name in report.month_choices %}
                     <option value="{{ m_num }}" {% if m_num == selected_month %}selected{% endif %}>{{ m_name }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div style="min-width: 110px;">
-            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Year</label>
+        <div style="min-width: 100px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Year</label>
             <select name="year" class="form-select" style="width: 100%;">
                 {% for y in report.year_choices %}
                     <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div style="min-width: 170px;">
-            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Application Status</label>
+        <div style="min-width: 175px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Report Category</label>
+            <select name="category" class="form-select" style="width: 100%;">
+                {% for c_val, c_lbl in report.category_choices %}
+                    <option value="{{ c_val }}" {% if category_filter == c_val %}selected{% endif %}>{{ c_lbl }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="min-width: 160px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Final Status</label>
             <select name="status" class="form-select" style="width: 100%;">
                 <option value="">All Statuses</option>
-                <option value="APPROVED" {% if status_filter == 'APPROVED' %}selected{% endif %}>Approved (Final)</option>
-                <option value="REJECTED" {% if status_filter == 'REJECTED' %}selected{% endif %}>Rejected (Final)</option>
-                <option value="PENDING" {% if status_filter == 'PENDING' %}selected{% endif %}>Pending (All Stages)</option>
+                <option value="APPROVED" {% if status_filter == 'APPROVED' %}selected{% endif %}>Final Approved</option>
+                <option value="REJECTED" {% if status_filter == 'REJECTED' %}selected{% endif %}>Final Rejected</option>
+                <option value="PENDING" {% if status_filter == 'PENDING' %}selected{% endif %}>Pending Overall</option>
                 <option value="PENDING_MENTOR" {% if status_filter == 'PENDING_MENTOR' %}selected{% endif %}>Pending Mentor</option>
                 <option value="PENDING_TEACHER" {% if status_filter == 'PENDING_TEACHER' %}selected{% endif %}>Pending Class Teacher</option>
                 <option value="PENDING_HOD" {% if status_filter == 'PENDING_HOD' %}selected{% endif %}>Pending HOD</option>
             </select>
         </div>
-        <div style="flex: 1; min-width: 200px;">
-            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Student Name / Roll Number</label>
+        {% if report.division_choices %}
+        <div style="min-width: 120px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Class / Div</label>
+            <select name="section" class="form-select" style="width: 100%;">
+                <option value="">All Divisions</option>
+                {% for div in report.division_choices %}
+                    <option value="{{ div }}" {% if section_filter == div %}selected{% endif %}>Div {{ div }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div style="min-width: 140px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Sort By</label>
+            <select name="sort" class="form-select" style="width: 100%;">
+                <option value="newest" {% if sort_by == 'newest' %}selected{% endif %}>Newest First</option>
+                <option value="oldest" {% if sort_by == 'oldest' %}selected{% endif %}>Oldest First</option>
+                <option value="student_asc" {% if sort_by == 'student_asc' %}selected{% endif %}>Student Name (A-Z)</option>
+                <option value="roll_asc" {% if sort_by == 'roll_asc' %}selected{% endif %}>Roll Number</option>
+                <option value="days_desc" {% if sort_by == 'days_desc' %}selected{% endif %}>Duration</option>
+            </select>
+        </div>
+        <div style="flex: 1; min-width: 185px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Student Name / Roll Number</label>
             <input type="text" name="q" value="{{ student_query }}" placeholder="Search student or roll no..." class="form-input" style="width: 100%;">
         </div>
         {% if report.can_filter_department %}
-        <div style="min-width: 170px;">
-            <label style="font-size: 0.8rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Department</label>
+        <div style="min-width: 165px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); margin-bottom: 4px; display: block;">Department</label>
             <select name="department" class="form-select" style="width: 100%;">
                 <option value="">All Departments</option>
                 {% for dept in report.departments %}
@@ -79,35 +121,69 @@
     </form>
 </div>
 
-<!-- Summary KPI Cards -->
+<!-- Role-Specific Summary KPI Cards (Distinguishing Stage Decisions vs Final Outcomes) -->
 <div class="stats-grid" style="margin-bottom: 24px;">
     <div class="stat-card" style="border-left: 4px solid var(--color-primary);">
         <div class="stat-card__value" style="color: var(--color-primary);">{{ report.summary.submitted_total }}</div>
-        <div class="stat-card__label">Submitted in {{ selected_month_label }}</div>
+        <div class="stat-card__label">Total Applications</div>
     </div>
+
+    {% if scope_code == 'MENTOR' %}
+        <div class="stat-card" style="border-left: 4px solid #0284c7;">
+            <div class="stat-card__value" style="color: #0284c7;">{{ report.summary.mentor_approved }}</div>
+            <div class="stat-card__label">Mentor Approved (Forwarded to CT)</div>
+        </div>
+        <div class="stat-card" style="border-left: 4px solid #dc2626;">
+            <div class="stat-card__value" style="color: #dc2626;">{{ report.summary.mentor_rejected }}</div>
+            <div class="stat-card__label">Mentor Rejected</div>
+        </div>
+        <div class="stat-card stat-card--warning">
+            <div class="stat-card__value">{{ report.summary.submitted_pending_mentor }}</div>
+            <div class="stat-card__label">Pending with Mentor</div>
+        </div>
+    {% elif scope_code == 'CLASS_TEACHER' %}
+        <div class="stat-card" style="border-left: 4px solid #0284c7;">
+            <div class="stat-card__value" style="color: #0284c7;">{{ report.summary.teacher_received }}</div>
+            <div class="stat-card__label">Received from Mentors</div>
+        </div>
+        <div class="stat-card" style="border-left: 4px solid #0891b2;">
+            <div class="stat-card__value" style="color: #0891b2;">{{ report.summary.teacher_approved }}</div>
+            <div class="stat-card__label">Class Teacher Approved (To HOD)</div>
+        </div>
+        <div class="stat-card" style="border-left: 4px solid #dc2626;">
+            <div class="stat-card__value" style="color: #dc2626;">{{ report.summary.teacher_rejected }}</div>
+            <div class="stat-card__label">Class Teacher Rejected</div>
+        </div>
+        <div class="stat-card stat-card--warning">
+            <div class="stat-card__value">{{ report.summary.submitted_pending_teacher }}</div>
+            <div class="stat-card__label">Pending with Class Teacher</div>
+        </div>
+    {% else %}
+        <div class="stat-card" style="border-left: 4px solid #0284c7;">
+            <div class="stat-card__value" style="color: #0284c7;">{{ report.summary.students_covered_count }}</div>
+            <div class="stat-card__label">Total Students Covered</div>
+        </div>
+    {% endif %}
+
     <div class="stat-card stat-card--success">
         <div class="stat-card__value">{{ report.summary.submitted_approved }}</div>
-        <div class="stat-card__label">Approved Applications</div>
+        <div class="stat-card__label">Final Approved (HOD)</div>
     </div>
     <div class="stat-card stat-card--danger">
         <div class="stat-card__value">{{ report.summary.submitted_rejected }}</div>
-        <div class="stat-card__label">Rejected Applications</div>
+        <div class="stat-card__label">Final Rejected</div>
     </div>
     <div class="stat-card stat-card--warning">
         <div class="stat-card__value">{{ report.summary.submitted_pending }}</div>
-        <div class="stat-card__label">Pending Applications</div>
-    </div>
-    <div class="stat-card" style="border-left: 4px solid #0866C6;">
-        <div class="stat-card__value" style="color: #0866C6;">{{ report.summary.submitted_approved_days_display }}</div>
-        <div class="stat-card__label">Approved Days (Submitted Apps)</div>
+        <div class="stat-card__label">Pending Overall</div>
     </div>
     <div class="stat-card" style="border-left: 4px solid #6f42c1;">
-        <div class="stat-card__value" style="color: #6f42c1;">{{ report.summary.leave_days_in_period_display }}</div>
-        <div class="stat-card__label">Approved Days Falling in Month</div>
+        <div class="stat-card__value" style="color: #6f42c1;">{{ report.summary.leave_days_in_period_display }} d</div>
+        <div class="stat-card__label">Approved Leave Days in Month</div>
     </div>
 </div>
 
-<!-- Rejection Stage & Reporting Method Clarity -->
+<!-- Stage Rejections + Period Counting Clarity -->
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 24px;">
     <div class="card">
         <h3 class="card__title" style="margin-bottom: 12px;">Rejected Applications by Approval Stage</h3>
@@ -128,108 +204,71 @@
     </div>
 
     <div class="card">
-        <h3 class="card__title" style="margin-bottom: 10px;">Decision &amp; Cross-Month Clarity</h3>
-        <ul style="margin: 0; padding-left: 18px; font-size: 0.85rem; color: var(--color-gray-700); line-height: 1.6;">
-            <li><strong>Applications Submitted in Month:</strong> Counted strictly by submission date (<code>created_at</code>).</li>
-            <li><strong>Approved Days Falling in Month ({{ report.summary.leave_days_in_period_display }}d):</strong> Exact leave days overlapping {{ selected_month_label }} from finally <code>APPROVED</code> requests{% if report.summary.cross_period_approved_count %} (includes {{ report.summary.cross_period_approved_count }} multi-month leave){% endif %}.</li>
-            <li><strong>Final Decisions Recorded in Month:</strong> {{ report.summary.decided_approved_count }} approved &amp; {{ report.summary.decided_rejected_count }} rejected based on official decision timestamp.</li>
+        <h3 class="card__title" style="margin-bottom: 10px;">Reporting Basis &amp; Cross-Month Clarity</h3>
+        <ul style="margin: 0; padding-left: 18px; font-size: 0.84rem; color: var(--color-gray-700); line-height: 1.6;">
+            <li><strong>Submission Basis:</strong> Total applications classified strictly by submission date (<code>created_at</code>).</li>
+            <li><strong>Approved Days Falling in Month ({{ report.summary.leave_days_in_period_display }}d):</strong> Exact approved leave days overlapping {{ selected_month_label }}{% if report.summary.cross_period_approved_count %} (includes {{ report.summary.cross_period_approved_count }} multi-month leave){% endif %}.</li>
+            <li><strong>Final Decisions Recorded in Month:</strong> {{ report.summary.decided_approved_count }} final approved &amp; {{ report.summary.decided_rejected_count }} final rejected (by decision timestamp).</li>
         </ul>
     </div>
 </div>
 
-<!-- Detailed Monthly Applications Table -->
-<div class="card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
-        <h3 class="card__title" style="margin: 0;">Detailed Applications Submitted in {{ selected_month_label }}</h3>
-        <span class="badge badge--info">{{ report.filtered_count }} matching record{{ report.filtered_count|pluralize }}</span>
-    </div>
+<!-- Module 7 Analytics, Attendance Check & Charts -->
+{% include "staff/leave_records/_report_analytics_and_charts.html" %}
 
-    {% if report.records %}
+<!-- Module 3: Mentor / Class Teacher Submit Monthly Report to HOD Panel -->
+{% include "staff/leave_records/_submit_to_hod_panel.html" %}
+
+<!-- Module 5: Staff Report Submission Status Table (HOD Consolidated View) -->
+{% if report.staff_submissions %}
+<div class="card" style="margin-bottom: 24px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        <h3 class="card__title" style="margin: 0;">Staff Monthly Report Submission Status ({{ selected_month_label }})</h3>
+        <a href="{% url 'staff:hod_received_reports' %}?month={{ selected_month }}&amp;year={{ selected_year }}" class="btn btn--outline btn--sm">Open Monthly Reports Received &rarr;</a>
+    </div>
     <div class="table-wrapper table-responsive">
         <table class="data-table">
             <thead>
                 <tr>
-                    <th>App ID</th>
-                    <th>Student</th>
-                    <th>Roll No</th>
-                    <th>Dept / Sec</th>
-                    <th>Leave Type</th>
-                    <th>Start Date</th>
-                    <th>End Date</th>
-                    <th>Days</th>
+                    <th>Staff Name</th>
+                    <th>Staff ID</th>
+                    <th>Role</th>
+                    <th>Department / Division</th>
+                    <th>Version</th>
                     <th>Status</th>
-                    <th>Final Decision Date</th>
-                    <th>Decision Authority</th>
+                    <th>Submitted Date</th>
                     <th>Action</th>
                 </tr>
             </thead>
             <tbody>
-                {% for row in report.records %}
-                {% with app=row.application st=row.student %}
+                {% for ss in report.staff_submissions %}
                 <tr>
-                    <td><strong>#{{ app.id }}</strong></td>
+                    <td><strong>{{ ss.staff_name }}</strong></td>
+                    <td><code>{{ ss.staff_id }}</code></td>
+                    <td>{{ ss.role_label }}</td>
+                    <td>{{ ss.department_code }} &bull; {{ ss.assigned_division }}</td>
+                    <td>{% if ss.version %}v{{ ss.version }}{% else %}&mdash;{% endif %}</td>
                     <td>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <div class="profile-avatar profile-avatar--sm">
-                                {% if st.profile_photo %}
-                                    <img src="{% url 'students:student_photo' st.pk %}?v={{ st.profile_photo.name|urlencode }}" alt="{{ st.user.get_full_name }}" loading="lazy">
-                                {% else %}
-                                    {{ st.user.first_name|slice:":1"|default:"S"|upper }}
-                                {% endif %}
-                            </div>
-                            <strong>{{ st.user.get_full_name|default:st.user.username }}</strong>
-                        </div>
+                        <span class="badge {% if ss.status_code == 'REVIEWED' %}badge--approved{% elif ss.status_code == 'REVISION_REQUESTED' %}badge--rejected{% elif ss.status_code == 'NOT_GENERATED' %}badge--pending{% else %}badge--info{% endif %}">
+                            {{ ss.status_label }}
+                        </span>
                     </td>
-                    <td><code>{{ st.roll_number }}</code></td>
-                    <td>{{ st.department.code }} &bull; Sec {{ st.section }}</td>
-                    <td>{{ app.get_leave_type_display }}</td>
-                    <td>{{ app.from_date|date:"d M Y" }}</td>
+                    <td><small>{% if ss.submitted_at %}{{ ss.submitted_at|date:"d M Y, h:i A" }}{% else %}&mdash;{% endif %}</small></td>
                     <td>
-                        {{ app.to_date|date:"d M Y" }}
-                        {% if row.is_multi_month %}
-                            <br><span class="badge badge--info" style="font-size: 0.7rem;">Multi-month</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <strong>{{ row.total_days_display }}d</strong>
-                        {% if app.status == 'APPROVED' and row.days_in_period_display != row.total_days_display %}
-                            <br><small style="color: var(--color-gray-500);">{{ row.days_in_period_display }}d in month</small>
-                        {% endif %}
-                    </td>
-                    <td>
-                        {% if app.status == 'APPROVED' %}
-                            <span class="badge badge--approved">Approved</span>
-                        {% elif app.status == 'REJECTED' %}
-                            <span class="badge badge--rejected">Rejected ({{ row.rejection_stage_label }})</span>
+                        {% if ss.submission and ss.status_code != 'DRAFT' and ss.status_code != 'GENERATED' %}
+                            <a href="{% url 'staff:hod_received_report_detail' ss.submission.pk %}" class="btn btn--outline btn--sm">Review</a>
                         {% else %}
-                            <span class="badge badge--pending">{{ app.get_status_display }}</span>
+                            <small style="color: var(--color-gray-500);">Awaiting submission</small>
                         {% endif %}
-                    </td>
-                    <td>
-                        {% if row.final_decision_date %}
-                            <small>{{ row.final_decision_date|date:"d M Y, h:i A" }}</small>
-                        {% else %}
-                            <small style="color: var(--color-gray-500);">&mdash;</small>
-                        {% endif %}
-                    </td>
-                    <td><small>{{ row.decision_authority }}</small></td>
-                    <td>
-                        <a href="{% url detail_url_name app.pk %}" class="btn btn--outline btn--sm">View Details</a>
                     </td>
                 </tr>
-                {% endwith %}
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% with page_obj=report.page_obj %}
-        {% include "staff/leave_records/_pagination.html" %}
-    {% endwith %}
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state__icon">&#128202;</div>
-        <p class="empty-state__text">No leave applications found for {{ selected_month_label }} matching your filters.</p>
-    </div>
-    {% endif %}
 </div>
+{% endif %}
+
+<!-- Complete Student-Wise Records Table -->
+{% include "staff/leave_records/_student_records_table.html" %}
 {% endblock %}

@@ -19,7 +19,9 @@ urlpatterns = [
     path('mentor/approved/', views.mentor_approved_requests, name='mentor_approved'),
     path('mentor/rejected/', views.mentor_rejected_requests, name='mentor_rejected'),
     path('mentor/reports/monthly/', views.mentor_monthly_report, name='mentor_monthly_report'),
+    path('mentor/reports/monthly/submit/', views.mentor_monthly_report_submit, name='mentor_monthly_report_submit'),
     path('mentor/reports/three-month/', views.mentor_three_month_report, name='mentor_three_month_report'),
+    path('mentor/reports/three-month/submit/', views.mentor_three_month_report_submit, name='mentor_three_month_report_submit'),
     path('mentor/students/', views.mentor_student_profiles, name='mentor_students'),
 
     # Detail & Review Routes (Mentor)
@@ -32,7 +34,9 @@ urlpatterns = [
     path('teacher/approved/', views.teacher_approved_requests, name='teacher_approved'),
     path('teacher/rejected/', views.teacher_rejected_requests, name='teacher_rejected'),
     path('teacher/reports/monthly/', views.teacher_monthly_report, name='teacher_monthly_report'),
+    path('teacher/reports/monthly/submit/', views.teacher_monthly_report_submit, name='teacher_monthly_report_submit'),
     path('teacher/reports/three-month/', views.teacher_three_month_report, name='teacher_three_month_report'),
+    path('teacher/reports/three-month/submit/', views.teacher_three_month_report_submit, name='teacher_three_month_report_submit'),
     path('teacher/students/', views.teacher_student_profiles, name='teacher_students'),
 
     # Detail & Review Routes (Class Teacher)
@@ -65,10 +69,13 @@ urlpatterns = [
     path('hod/calendar/load-festivals/', views.hod_calendar_load_festivals, name='hod_calendar_load_festivals'),
     path('hod/calendar/sunday-working-day/', views.hod_calendar_sunday_working, name='hod_calendar_sunday_working'),
     path('hod/reports/', views.hod_reports, name='hod_reports'),
+    path('hod/reports/received/', views.hod_received_reports, name='hod_received_reports'),
+    path('hod/reports/received/<int:pk>/', views.hod_received_report_detail, name='hod_received_report_detail'),
     path('hod/reports/monthly/', views.hod_monthly_report, name='hod_monthly_report'),
     path('hod/reports/three-month/', views.hod_three_month_report, name='hod_three_month_report'),
 
-    # Protected photographs & proof document download
+    # Protected photographs, report downloads & proof document download
+    path('reports/submission/<int:pk>/download/', views.report_submission_download, name='report_submission_download'),
     path('photo/<int:pk>/', views.staff_photo_view, name='staff_photo'),
     path('document/<int:pk>/download/', views.download_document, name='download_document'),
 ]

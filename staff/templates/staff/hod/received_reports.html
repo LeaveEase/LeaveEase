@@ -1,0 +1,154 @@
+{% extends "staff/hod/base_hod.html" %}
+
+{% block title %}{{ page_heading }} – LeaveEase{% endblock %}
+{% block page_title %}{{ page_heading }}{% endblock %}
+
+{% block content %}
+<!-- Module 4: HOD Monthly Reports Received Management -->
+<div class="card" style="margin-bottom: 24px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+        <div>
+            <h2 style="font-size: 1.25rem; font-weight: 700; margin: 0 0 4px 0;">Monthly Reports Received</h2>
+            <p style="font-size: 0.85rem; color: var(--color-gray-500); margin: 0;">
+                Review, download, and manage monthly leave reports submitted by authorized Mentors and Class Teachers.
+            </p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <span class="badge badge--info" style="font-size: 0.86rem; padding: 6px 12px;">{{ total_received_count }} Report(s)</span>
+            <a href="{% url 'staff:hod_monthly_report' %}" class="btn btn--primary btn--sm">Consolidated Monthly Report &rarr;</a>
+        </div>
+    </div>
+
+    <form method="get" action="" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+        <div style="min-width: 130px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Month</label>
+            <select name="month" class="form-select" style="width: 100%;">
+                <option value="">All Months</option>
+                {% for m_num, m_name in month_choices %}
+                    <option value="{{ m_num }}" {% if selected_month == m_num|stringformat:"s" %}selected{% endif %}>{{ m_name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="min-width: 95px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Year</label>
+            <select name="year" class="form-select" style="width: 100%;">
+                <option value="">All Years</option>
+                {% for y in year_choices %}
+                    <option value="{{ y }}" {% if selected_year == y|stringformat:"s" %}selected{% endif %}>{{ y }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="min-width: 135px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Role</label>
+            <select name="role" class="form-select" style="width: 100%;">
+                <option value="">All Roles</option>
+                <option value="MENTOR" {% if role_filter == 'MENTOR' %}selected{% endif %}>Mentor</option>
+                <option value="CLASS_TEACHER" {% if role_filter == 'CLASS_TEACHER' %}selected{% endif %}>Class Teacher</option>
+            </select>
+        </div>
+        <div style="min-width: 165px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Submission Status</label>
+            <select name="status" class="form-select" style="width: 100%;">
+                <option value="">All Statuses</option>
+                {% for s_val, s_lbl in status_choices %}
+                    <option value="{{ s_val }}" {% if status_filter == s_val %}selected{% endif %}>{{ s_lbl }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% if can_filter_department %}
+        <div style="min-width: 160px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Department</label>
+            <select name="department" class="form-select" style="width: 100%;">
+                <option value="">All Departments</option>
+                {% for dept in departments %}
+                    <option value="{{ dept.pk }}" {% if department_id == dept.pk|stringformat:"s" %}selected{% endif %}>{{ dept.code }} - {{ dept.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div style="flex: 1; min-width: 175px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Staff Name / ID</label>
+            <input type="text" name="q" value="{{ staff_query }}" placeholder="Search staff name or ID..." class="form-input" style="width: 100%;">
+        </div>
+        <div style="min-width: 120px;">
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">Versions</label>
+            <select name="versions" class="form-select" style="width: 100%;">
+                <option value="latest" {% if show_versions != 'all' %}selected{% endif %}>Latest Version</option>
+                <option value="all" {% if show_versions == 'all' %}selected{% endif %}>All Versions</option>
+            </select>
+        </div>
+        <div style="display: flex; gap: 8px;">
+            <button type="submit" class="btn btn--primary">Filter</button>
+            <a href="{% url 'staff:hod_received_reports' %}" class="btn btn--outline">Reset</a>
+        </div>
+    </form>
+</div>
+
+<div class="card">
+    {% if submissions_page and submissions_page.object_list %}
+    <div class="table-wrapper table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Staff Name</th>
+                    <th>Staff ID</th>
+                    <th>Role</th>
+                    <th>Department</th>
+                    <th>Reporting Month</th>
+                    <th>Submitted Date</th>
+                    <th>Total Apps</th>
+                    <th>Approved</th>
+                    <th>Rejected</th>
+                    <th>Pending</th>
+                    <th>Submission Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for sub in submissions_page %}
+                <tr>
+                    <td>
+                        <strong>{{ sub.submitted_by.get_full_name|default:sub.submitted_by.username }}</strong>
+                        <br><small style="color: var(--color-gray-500);">v{{ sub.version }}{% if sub.is_latest %} (Latest){% endif %}</small>
+                    </td>
+                    <td><code>{{ sub.submitted_by.staff_profile.staff_id|default:"—" }}</code></td>
+                    <td>{{ sub.get_staff_role_display }}</td>
+                    <td>{{ sub.department.code|default:"—" }}</td>
+                    <td>
+                        <strong>{{ sub.reporting_period_label }}</strong>
+                        <br><small style="color: var(--color-gray-500);">{{ sub.get_report_scope_display }}</small>
+                    </td>
+                    <td><small>{% if sub.submitted_at %}{{ sub.submitted_at|date:"d M Y, h:i A" }}{% else %}&mdash;{% endif %}</small></td>
+                    <td><strong>{{ sub.total_applications }}</strong></td>
+                    <td><span class="badge badge--approved">{{ sub.approved_count }}</span></td>
+                    <td><span class="badge badge--rejected">{{ sub.rejected_count }}</span></td>
+                    <td><span class="badge badge--pending">{{ sub.pending_count }}</span></td>
+                    <td>
+                        <span class="badge {% if sub.status == 'REVIEWED' %}badge--approved{% elif sub.status == 'REVISION_REQUESTED' %}badge--rejected{% else %}badge--info{% endif %}">
+                            {{ sub.get_status_display }}
+                        </span>
+                    </td>
+                    <td>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <a href="{% url 'staff:hod_received_report_detail' sub.pk %}" class="btn btn--primary btn--sm">View &amp; Review</a>
+                            {% if sub.report_file %}
+                                <a href="{% url 'staff:report_submission_download' sub.pk %}" class="btn btn--outline btn--sm">Download .docx</a>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% with page_obj=submissions_page %}
+        {% include "staff/leave_records/_pagination.html" %}
+    {% endwith %}
+    {% else %}
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128193;</div>
+        <p class="empty-state__text">No monthly leave reports have been submitted by Mentors or Class Teachers yet matching your filters.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

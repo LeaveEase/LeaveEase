@@ -219,3 +219,131 @@ def auto_delete_file_on_document_delete(sender, instance, **kwargs):
             instance.file.storage.delete(instance.file.name)
         except Exception:
             pass
+
+
+class MonthlyLeaveReportSubmission(models.Model):
+    """
+    Stores generated Word (.docx) monthly/three-month leave reports prepared by
+    Mentors or Class Teachers and submitted to the Head of Department (HOD),
+    preserving full version history and HOD review decisions without touching
+    underlying LeaveApplication or Approval records.
+    """
+
+    class StaffRole(models.TextChoices):
+        MENTOR = 'MENTOR', 'Mentor'
+        CLASS_TEACHER = 'CLASS_TEACHER', 'Class Teacher'
+
+    class ReportScope(models.TextChoices):
+        MONTHLY = 'MONTHLY', 'Monthly Report'
+        THREE_MONTH = 'THREE_MONTH', 'Three-Month Report'
+
+    class SubmissionStatus(models.TextChoices):
+        NOT_GENERATED = 'NOT_GENERATED', 'Not Generated'
+        DRAFT = 'DRAFT', 'Draft'
+        GENERATED = 'GENERATED', 'Generated'
+        SUBMITTED = 'SUBMITTED', 'Submitted to HOD'
+        RECEIVED = 'RECEIVED', 'Received by HOD'
+        REVIEWED = 'REVIEWED', 'Reviewed by HOD'
+        REVISION_REQUESTED = 'REVISION_REQUESTED', 'Revision Requested'
+        RESUBMITTED = 'RESUBMITTED', 'Resubmitted'
+
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='monthly_report_submissions',
+        help_text='Mentor or Class Teacher who generated/submitted this report.',
+    )
+    staff_role = models.CharField(
+        max_length=20,
+        choices=StaffRole.choices,
+        db_index=True,
+    )
+    department = models.ForeignKey(
+        'accounts.Department',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='monthly_report_submissions',
+    )
+    reporting_month = models.PositiveSmallIntegerField(db_index=True)
+    reporting_year = models.PositiveSmallIntegerField(db_index=True)
+    report_scope = models.CharField(
+        max_length=20,
+        choices=ReportScope.choices,
+        default=ReportScope.MONTHLY,
+        db_index=True,
+    )
+    version = models.PositiveIntegerField(default=1)
+    is_latest = models.BooleanField(default=True, db_index=True)
+    status = models.CharField(
+        max_length=25,
+        choices=SubmissionStatus.choices,
+        default=SubmissionStatus.DRAFT,
+        db_index=True,
+    )
+    report_file = models.FileField(
+        upload_to='monthly_leave_reports/%Y/%m/',
+        null=True,
+        blank=True,
+        help_text='Generated institutional .docx monthly leave report file.',
+    )
+    report_filename = models.CharField(max_length=255, blank=True)
+
+    # Metrics captured cleanly from actual DB records at report generation/submission
+    total_applications = models.PositiveIntegerField(default=0)
+    approved_count = models.PositiveIntegerField(default=0)
+    rejected_count = models.PositiveIntegerField(default=0)
+    pending_count = models.PositiveIntegerField(default=0)
+    final_approved_count = models.PositiveIntegerField(default=0)
+    final_rejected_count = models.PositiveIntegerField(default=0)
+    approved_leave_days = models.DecimalField(max_digits=7, decimal_places=1, default=0)
+    summary_snapshot = models.JSONField(default=dict, blank=True)
+
+    staff_remarks = models.TextField(blank=True)
+    generated_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviewed_monthly_reports',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    hod_remarks = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-reporting_year', '-reporting_month', '-version', '-updated_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['submitted_by', 'staff_role', 'reporting_month', 'reporting_year', 'report_scope', 'version'],
+                name='unique_monthly_report_version',
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.submitted_by.get_full_name() or self.submitted_by.username} "
+            f"({self.get_staff_role_display()}) - {self.reporting_month:02d}/{self.reporting_year} "
+            f"v{self.version} [{self.get_status_display()}]"
+        )
+
+    @property
+    def reporting_period_label(self):
+        import calendar as _cal
+        if 1 <= self.reporting_month <= 12:
+            return f"{_cal.month_name[self.reporting_month]} {self.reporting_year}"
+        return f"{self.reporting_month}/{self.reporting_year}"
+
+
+@receiver(post_delete, sender=MonthlyLeaveReportSubmission)
+def auto_delete_report_file_on_delete(sender, instance, **kwargs):
+    if instance.report_file and instance.report_file.name:
+        try:
+            instance.report_file.storage.delete(instance.report_file.name)
+        except Exception:
+            pass

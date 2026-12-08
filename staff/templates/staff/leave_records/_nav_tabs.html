@@ -17,11 +17,16 @@
                 Rejected Leave Records
             </a>
             <a href="{% url nav_urls.monthly %}" class="btn {% if active_section == 'monthly_report' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
-                Monthly Leave Report
+                {% if scope_code == 'CLASS_TEACHER' %}Monthly Class Leave Report{% elif scope_code == 'HOD' %}Consolidated Monthly Report{% else %}Monthly Leave Report{% endif %}
             </a>
             <a href="{% url nav_urls.three_month %}" class="btn {% if active_section == 'three_month_report' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
                 Three-Month Leave Report
             </a>
+            {% if scope_code == 'HOD' or request.user.role == 'HOD' %}
+            <a href="{% url 'staff:hod_received_reports' %}" class="btn {% if active_section == 'received_reports' %}btn--primary{% else %}btn--outline{% endif %} btn--sm">
+                Monthly Reports Received
+            </a>
+            {% endif %}
         </div>
     </div>
 </div>

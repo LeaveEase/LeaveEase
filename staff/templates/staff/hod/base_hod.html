@@ -9,7 +9,8 @@
 <li><a href="{% url 'staff:hod_pending' %}" class="{% if active_section == 'pending' %}active{% endif %}">Pending Leave Applications</a></li>
 <li><a href="{% url 'staff:hod_approved' %}" class="{% if active_section == 'approved' %}active{% endif %}">Approved Leave Records</a></li>
 <li><a href="{% url 'staff:hod_rejected' %}" class="{% if active_section == 'rejected' %}active{% endif %}">Rejected Leave Records</a></li>
-<li><a href="{% url 'staff:hod_monthly_report' %}" class="{% if active_section == 'monthly_report' %}active{% endif %}">Monthly Leave Report</a></li>
+<li><a href="{% url 'staff:hod_received_reports' %}" class="{% if active_section == 'received_reports' %}active{% endif %}">Monthly Reports Received</a></li>
+<li><a href="{% url 'staff:hod_monthly_report' %}" class="{% if active_section == 'monthly_report' %}active{% endif %}">Consolidated Monthly Report</a></li>
 <li><a href="{% url 'staff:hod_three_month_report' %}" class="{% if active_section == 'three_month_report' %}active{% endif %}">Three-Month Leave Report</a></li>
 <li><a href="{% url 'staff:hod_reports' %}" class="{% if active_section == 'reports' %}active{% endif %}">Leave Analytics Overview</a></li>
 

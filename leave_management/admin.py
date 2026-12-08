@@ -5,7 +5,7 @@ Admin configuration for LeaveApplication, LeaveDocument, and Approval models.
 """
 
 from django.contrib import admin
-from .models import LeaveApplication, LeaveDocument, Approval
+from .models import LeaveApplication, LeaveDocument, Approval, MonthlyLeaveReportSubmission
 
 
 class LeaveDocumentInline(admin.TabularInline):
@@ -40,3 +40,13 @@ class ApprovalAdmin(admin.ModelAdmin):
     list_display = ('id', 'application', 'level', 'authority', 'decision', 'decision_date')
     list_filter = ('level', 'decision', 'decision_date')
     search_fields = ('application__student__roll_number', 'authority__username', 'remark')
+
+
+@admin.register(MonthlyLeaveReportSubmission)
+class MonthlyLeaveReportSubmissionAdmin(admin.ModelAdmin):
+    list_display = (
+        'id', 'submitted_by', 'staff_role', 'department', 'reporting_month',
+        'reporting_year', 'version', 'is_latest', 'status', 'submitted_at', 'reviewed_at',
+    )
+    list_filter = ('staff_role', 'status', 'reporting_year', 'reporting_month', 'is_latest')
+    search_fields = ('submitted_by__username', 'submitted_by__first_name', 'report_filename', 'hod_remarks')

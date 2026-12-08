@@ -1,0 +1,145 @@
+<!-- Complete Student-Wise Leave Records Table (Modules 1, 2, 5, 6) -->
+<div class="card" style="margin-bottom: 24px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
+        <h3 class="card__title" style="margin: 0;">Student-Wise Leave Application Details</h3>
+        <span class="badge badge--info">{{ report.filtered_count }} matching record{{ report.filtered_count|pluralize }}</span>
+    </div>
+
+    {% if report.records %}
+    <div class="table-wrapper table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>App ID</th>
+                    <th>Student</th>
+                    <th>Roll No &amp; Class</th>
+                    <th>Leave Type &amp; Dates</th>
+                    <th>Days</th>
+                    <th>Submitted &amp; Docs</th>
+                    <th>Reason</th>
+                    <th>Mentor Decision</th>
+                    <th>Class Teacher Decision</th>
+                    <th>HOD Decision</th>
+                    <th>Final Status</th>
+                    {% if detail_url_name %}<th>Action</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in report.records %}
+                {% with app=row.application st=row.student %}
+                <tr>
+                    <td><strong>#{{ app.id }}</strong></td>
+                    <td>
+                        <div style="display: flex; align-items: center; gap: 8px; min-width: 150px;">
+                            <div class="profile-avatar profile-avatar--sm">
+                                {% if st.profile_photo %}
+                                    <img src="{% url 'students:student_photo' st.pk %}?v={{ st.profile_photo.name|urlencode }}" alt="{{ st.user.get_full_name }}" loading="lazy">
+                                {% else %}
+                                    {{ st.user.first_name|slice:":1"|default:"S"|upper }}
+                                {% endif %}
+                            </div>
+                            <strong>{{ st.user.get_full_name|default:st.user.username }}</strong>
+                        </div>
+                    </td>
+                    <td>
+                        <code>{{ st.roll_number }}</code>
+                        <div style="font-size: 0.74rem; color: var(--color-gray-600);">
+                            {{ st.department.code|default:"-" }} &bull; Div {{ st.section }}
+                            <br>{{ st.academic_year|default:"1st Year" }} ({{ st.batch }})
+                        </div>
+                    </td>
+                    <td>
+                        <strong>{{ app.get_leave_type_display }}</strong>
+                        <div style="font-size: 0.75rem; color: var(--color-gray-600);">
+                            {{ app.from_date|date:"d M Y" }} &rarr; {{ app.to_date|date:"d M Y" }}
+                            {% if row.is_multi_month %}<span class="badge badge--info" style="font-size: 0.66rem;">Multi-month</span>{% endif %}
+                        </div>
+                    </td>
+                    <td>
+                        <strong>{{ row.total_days_display }}d</strong>
+                        {% if app.status == 'APPROVED' and row.days_in_period_display != row.total_days_display %}
+                            <br><small style="color: var(--color-gray-500);">{{ row.days_in_period_display }}d in period</small>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <small>{{ app.created_at|date:"d M Y" }}</small>
+                        <div style="font-size: 0.72rem; color: var(--color-gray-500); margin-top: 2px;">
+                            {% if row.documents_count %}
+                                Docs: <strong>Yes ({{ row.documents_count }})</strong>
+                            {% else %}
+                                Docs: None
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td style="max-width: 190px;"><small>{{ app.reason|truncatewords:14 }}</small></td>
+                    <td>
+                        {% if row.mentor_approval %}
+                            <span class="badge {% if row.mentor_approval.decision == 'APPROVED' %}badge--approved{% else %}badge--rejected{% endif %}" style="font-size: 0.68rem;">
+                                {{ row.mentor_approval.get_decision_display }}
+                            </span>
+                            <div style="font-size: 0.71rem; color: var(--color-gray-600); margin-top: 2px;">
+                                {{ row.mentor_approval.decision_date|date:"d M Y" }}
+                                {% if row.mentor_approval.remark %}<br>{{ row.mentor_approval.remark|truncatewords:8 }}{% endif %}
+                            </div>
+                        {% else %}
+                            <small style="color: var(--color-gray-500);">Pending</small>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if row.teacher_approval %}
+                            <span class="badge {% if row.teacher_approval.decision == 'APPROVED' %}badge--approved{% else %}badge--rejected{% endif %}" style="font-size: 0.68rem;">
+                                {{ row.teacher_approval.get_decision_display }}
+                            </span>
+                            <div style="font-size: 0.71rem; color: var(--color-gray-600); margin-top: 2px;">
+                                {{ row.teacher_approval.decision_date|date:"d M Y" }}
+                                {% if row.teacher_approval.remark %}<br>{{ row.teacher_approval.remark|truncatewords:8 }}{% endif %}
+                            </div>
+                        {% else %}
+                            <small style="color: var(--color-gray-500);">Pending</small>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if row.hod_approval %}
+                            <span class="badge {% if row.hod_approval.decision == 'APPROVED' %}badge--approved{% else %}badge--rejected{% endif %}" style="font-size: 0.68rem;">
+                                {{ row.hod_approval.get_decision_display }}
+                            </span>
+                            <div style="font-size: 0.71rem; color: var(--color-gray-600); margin-top: 2px;">
+                                {{ row.hod_approval.decision_date|date:"d M Y" }}
+                                {% if row.hod_approval.remark %}<br>{{ row.hod_approval.remark|truncatewords:8 }}{% endif %}
+                            </div>
+                        {% else %}
+                            <small style="color: var(--color-gray-500);">Pending</small>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if app.status == 'APPROVED' %}
+                            <span class="badge badge--approved">Approved</span>
+                        {% elif app.status == 'REJECTED' %}
+                            <span class="badge badge--rejected">Rejected ({{ row.rejection_stage_label }})</span>
+                        {% else %}
+                            <span class="badge badge--pending">{{ app.get_status_display }}</span>
+                        {% endif %}
+                    </td>
+                    {% if detail_url_name %}
+                    <td>
+                        <a href="{% url detail_url_name app.pk %}" class="btn btn--outline btn--sm">View</a>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endwith %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if report.page_obj %}
+        {% with page_obj=report.page_obj %}
+            {% include "staff/leave_records/_pagination.html" %}
+        {% endwith %}
+    {% endif %}
+    {% else %}
+    <div class="empty-state">
+        <div class="empty-state__icon">&#128202;</div>
+        <p class="empty-state__text">No leave applications found for this reporting period matching your filters.</p>
+    </div>
+    {% endif %}
+</div>

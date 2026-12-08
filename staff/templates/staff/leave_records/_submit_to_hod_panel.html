@@ -1,0 +1,117 @@
+<!-- Module 3: Submit Monthly Report to HOD (Versioned .docx Workflow) -->
+{% if submit_url_name %}
+<div class="card" id="submit-hod" style="margin-bottom: 24px; border-left: 4px solid #0f2b4c;">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
+        <div>
+            <h3 class="card__title" style="margin: 0 0 4px 0;">Submit Monthly Report to HOD</h3>
+            <p style="font-size: 0.83rem; color: var(--color-gray-500); margin: 0;">
+                Step 1: Review report metrics &bull; Step 2: Generate formatted Word (.docx) report &bull; Step 3: Submit or Resubmit to HOD.
+            </p>
+        </div>
+        <div>
+            {% if latest_submission %}
+                <span class="badge {% if latest_submission.status == 'REVIEWED' %}badge--approved{% elif latest_submission.status == 'REVISION_REQUESTED' %}badge--rejected{% elif latest_submission.status == 'SUBMITTED' or latest_submission.status == 'RECEIVED' or latest_submission.status == 'RESUBMITTED' %}badge--info{% else %}badge--pending{% endif %}" style="font-size: 0.84rem; padding: 6px 12px;">
+                    v{{ latest_submission.version }} &bull; {{ latest_submission.get_status_display }}
+                </span>
+            {% else %}
+                <span class="badge badge--pending" style="font-size: 0.84rem; padding: 6px 12px;">Status: Not Generated</span>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if latest_submission and latest_submission.hod_remarks %}
+    <div style="padding: 12px 14px; border-radius: 8px; margin-bottom: 14px; border: 1px solid {% if latest_submission.status == 'REVISION_REQUESTED' %}#fca5a5{% else %}#bfdbfe{% endif %}; background: {% if latest_submission.status == 'REVISION_REQUESTED' %}#fef2f2{% else %}#eff6ff{% endif %};">
+        <strong style="color: {% if latest_submission.status == 'REVISION_REQUESTED' %}#991b1b{% else %}#1e3a8a{% endif %}; display: block; margin-bottom: 4px;">
+            HOD Review Remarks ({{ latest_submission.get_status_display }}):
+        </strong>
+        <p style="margin: 0; font-size: 0.85rem; color: #1e293b;">{{ latest_submission.hod_remarks }}</p>
+        {% if latest_submission.reviewed_by %}
+            <small style="color: #64748b; display: block; margin-top: 4px;">
+                Reviewed by {{ latest_submission.reviewed_by.get_full_name|default:latest_submission.reviewed_by.username }}
+                on {{ latest_submission.reviewed_at|date:"d M Y, h:i A" }}
+            </small>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{% url submit_url_name %}" style="display: flex; flex-direction: column; gap: 12px;">
+        {% csrf_token %}
+        <input type="hidden" name="month" value="{{ selected_month }}">
+        <input type="hidden" name="year" value="{{ selected_year }}">
+        <div>
+            <label for="id_staff_remarks" style="font-size: 0.82rem; font-weight: 600; color: var(--color-gray-700); display: block; margin-bottom: 4px;">
+                Submission Notes / Summary Remarks for HOD (Optional)
+            </label>
+            <textarea id="id_staff_remarks" name="staff_remarks" rows="2" class="form-textarea" placeholder="Add observations or summary notes to include in the submitted report cover sheet...">{{ latest_submission.staff_remarks|default:'' }}</textarea>
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+            <button type="submit" name="action" value="generate" class="btn btn--outline">
+                Generate Word Report (.docx)
+            </button>
+            <button type="submit" name="action" value="submit" class="btn btn--primary" style="font-weight: 700;">
+                {% if latest_submission and latest_submission.submitted_at %}
+                    Resubmit Revised Report to HOD (New Version)
+                {% else %}
+                    Submit Report to HOD
+                {% endif %}
+            </button>
+            {% if latest_submission and latest_submission.report_file %}
+                <a href="{% url 'staff:report_submission_download' latest_submission.pk %}" class="btn btn--outline btn--sm">
+                    Download Saved Word v{{ latest_submission.version }} (.docx)
+                </a>
+            {% endif %}
+        </div>
+    </form>
+
+    {% if version_history %}
+    <div style="margin-top: 18px; border-top: 1px solid var(--color-gray-200); padding-top: 14px;">
+        <h4 style="margin: 0 0 10px 0; font-size: 0.92rem; color: #0f2b4c;">Submission &amp; Version History ({{ version_history|length }})</h4>
+        <div class="table-wrapper table-responsive">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Version</th>
+                        <th>Period</th>
+                        <th>Status</th>
+                        <th>Generated / Submitted</th>
+                        <th>Total / Approved / Rejected</th>
+                        <th>HOD Remarks</th>
+                        <th>Document</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for ver in version_history %}
+                    <tr>
+                        <td>
+                            <strong>v{{ ver.version }}</strong>
+                            {% if ver.is_latest %}<span class="badge badge--info" style="font-size: 0.68rem;">Latest</span>{% endif %}
+                        </td>
+                        <td>{{ ver.reporting_period_label }}</td>
+                        <td><span class="badge {% if ver.status == 'REVIEWED' %}badge--approved{% elif ver.status == 'REVISION_REQUESTED' %}badge--rejected{% else %}badge--info{% endif %}">{{ ver.get_status_display }}</span></td>
+                        <td>
+                            <small>
+                                {% if ver.submitted_at %}
+                                    Submitted: {{ ver.submitted_at|date:"d M Y, h:i A" }}
+                                {% elif ver.generated_at %}
+                                    Generated: {{ ver.generated_at|date:"d M Y, h:i A" }}
+                                {% endif %}
+                            </small>
+                        </td>
+                        <td><small>{{ ver.total_applications }} Total / {{ ver.approved_count }} Appr / {{ ver.rejected_count }} Rej</small></td>
+                        <td><small>{{ ver.hod_remarks|default:"—" }}</small></td>
+                        <td>
+                            {% if ver.report_file %}
+                                <a href="{% url 'staff:report_submission_download' ver.pk %}" class="btn btn--outline btn--sm">Download .docx</a>
+                            {% else %}
+                                &mdash;
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endif %}

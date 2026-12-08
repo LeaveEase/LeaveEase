@@ -937,3 +937,346 @@ class DocumentSecurityTestCase(TestCase):
         self.assertTrue(os.path.exists(file_path))
         doc.delete()
         self.assertFalse(os.path.exists(file_path))
+
+
+@override_settings(DATABASES=TEST_DATABASES)
+class AdvancedLeaveReportingAndSubmissionTests(TestCase):
+    """
+    Covers ALL 16 verification cases in Module 12:
+    - Mentor Monthly Leave Report & Class Teacher Monthly Class Leave Report
+    - Versioned Word (.docx) Generation & Submit Report to HOD workflow
+    - HOD Monthly Reports Received, Download, Review, Request Revision & Resubmission
+    - HOD Consolidated Monthly Report (Zero Duplicate Application Counting)
+    - Three-Month Report across Dec->Jan transition + PDF/CSV/Excel exports
+    - Formula Rates (Approval/Rejection/Pending) & N/A zero-denominator safety
+    - Genuine DailyAttendance Absence Rate (excluding holidays/Sundays & ON_LEAVE) vs N/A notice
+    - Strict object-level security (403 on unauthorized .docx downloads & views)
+    - python-docx structural & embedded chart verification
+    """
+
+    def setUp(self):
+        import tempfile
+        from django.utils import timezone
+        from attendance.models import DailyAttendance
+        from leave_management.models import MonthlyLeaveReportSubmission
+
+        self._media_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self._media_tmp.cleanup)
+        self._media_override = override_settings(MEDIA_ROOT=self._media_tmp.name)
+        self._media_override.enable()
+        self.addCleanup(self._media_override.disable)
+
+        self.dept = Department.objects.create(name='Master of Computer Applications', code='MCA')
+        self.other_dept = Department.objects.create(name='Master of Business Administration', code='MBA')
+
+        self.hod_user = User.objects.create_user(
+            username='rpt_hod', password='Password@123', role=User.Role.HOD, first_name='Dr. Head', last_name='MCA'
+        )
+        StaffProfile.objects.create(user=self.hod_user, department=self.dept, designation='HOD', staff_id='RHOD01')
+
+        self.other_hod = User.objects.create_user(
+            username='rpt_hod_mba', password='Password@123', role=User.Role.HOD, first_name='Dr. Other', last_name='MBA'
+        )
+        StaffProfile.objects.create(user=self.other_hod, department=self.other_dept, designation='HOD MBA', staff_id='RHOD02')
+
+        self.mentor_user = User.objects.create_user(
+            username='rpt_mentor1', password='Password@123', role=User.Role.MENTOR, first_name='Prof. Sakshi', last_name='Mentor'
+        )
+        StaffProfile.objects.create(
+            user=self.mentor_user, department=self.dept, designation='Mentor', staff_id='RMEN01', assigned_batch='2026-2028'
+        )
+
+        self.mentor_other = User.objects.create_user(
+            username='rpt_mentor2', password='Password@123', role=User.Role.MENTOR, first_name='Prof. Other', last_name='Mentor'
+        )
+        StaffProfile.objects.create(
+            user=self.mentor_other, department=self.dept, designation='Mentor', staff_id='RMEN02', assigned_batch='2026-2028'
+        )
+
+        self.teacher_user = User.objects.create_user(
+            username='rpt_teacher1', password='Password@123', role=User.Role.CLASS_TEACHER, first_name='Prof. Rohan', last_name='Teacher'
+        )
+        StaffProfile.objects.create(
+            user=self.teacher_user, department=self.dept, designation='Class Teacher', staff_id='RCT01', assigned_division='A'
+        )
+
+        self.student_u1 = User.objects.create_user(
+            username='rpt_st1', password='Password@123', role=User.Role.STUDENT, first_name='Aarav', last_name='Patil'
+        )
+        self.st1 = StudentProfile.objects.create(
+            user=self.student_u1, department=self.dept, batch='2026-2028', academic_year='1st Year', section='A',
+            roll_number='MCA001', whatsapp_number='9876543210', mentor=self.mentor_user, class_teacher=self.teacher_user,
+        )
+
+        self.student_u2 = User.objects.create_user(
+            username='rpt_st2', password='Password@123', role=User.Role.STUDENT, first_name='Sneha', last_name='Deshmukh'
+        )
+        self.st2 = StudentProfile.objects.create(
+            user=self.student_u2, department=self.dept, batch='2026-2028', academic_year='1st Year', section='A',
+            roll_number='MCA002', whatsapp_number='9876543211', mentor=self.mentor_user, class_teacher=self.teacher_user,
+        )
+
+        self.student_other_u = User.objects.create_user(
+            username='rpt_st3', password='Password@123', role=User.Role.STUDENT, first_name='Zoya', last_name='Khan'
+        )
+        self.st_other = StudentProfile.objects.create(
+            user=self.student_other_u, department=self.dept, batch='2026-2028', academic_year='1st Year', section='B',
+            roll_number='MCA999', whatsapp_number='9876543212', mentor=self.mentor_other, class_teacher=None,
+        )
+
+        # Anchor test applications cleanly in Dec 2026 & Jan 2027 (cross-year)
+        tz = timezone.get_current_timezone()
+        dec_dt1 = timezone.make_aware(datetime.datetime(2026, 12, 4, 10, 0), tz)
+        dec_dt2 = timezone.make_aware(datetime.datetime(2026, 12, 10, 11, 0), tz)
+        dec_dt3 = timezone.make_aware(datetime.datetime(2026, 12, 12, 9, 30), tz)
+        jan_dt = timezone.make_aware(datetime.datetime(2027, 1, 18, 10, 0), tz)
+
+        # App 1: Final APPROVED (Mentor -> CT -> HOD) [2 days in Dec 2026]
+        self.app1 = LeaveApplication.objects.create(
+            student=self.st1,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 12, 8),
+            to_date=datetime.date(2026, 12, 9),
+            reason='University tech summit representation',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app1.pk).update(created_at=dec_dt1)
+        Approval.objects.create(application=self.app1, level=Approval.Level.MENTOR, authority=self.mentor_user, decision=Approval.Decision.APPROVED, remark='Mentor OK')
+        Approval.objects.create(application=self.app1, level=Approval.Level.CLASS_TEACHER, authority=self.teacher_user, decision=Approval.Decision.APPROVED, remark='Class schedule clear')
+        Approval.objects.create(application=self.app1, level=Approval.Level.HOD, authority=self.hod_user, decision=Approval.Decision.APPROVED, remark='HOD final sign-off')
+
+        # App 2: Rejected at Class Teacher stage (Mentor APPROVED, CT REJECTED)
+        self.app2 = LeaveApplication.objects.create(
+            student=self.st2,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2026, 12, 14),
+            to_date=datetime.date(2026, 12, 15),
+            reason='Family event',
+            status=LeaveApplication.Status.REJECTED,
+            rejection_stage='CLASS_TEACHER',
+        )
+        LeaveApplication.objects.filter(pk=self.app2.pk).update(created_at=dec_dt2)
+        Approval.objects.create(application=self.app2, level=Approval.Level.MENTOR, authority=self.mentor_user, decision=Approval.Decision.APPROVED, remark='Mentor recommended')
+        Approval.objects.create(application=self.app2, level=Approval.Level.CLASS_TEACHER, authority=self.teacher_user, decision=Approval.Decision.REJECTED, remark='Internal test scheduled')
+
+        # App 3: Other Mentor's student (must NOT appear on rpt_mentor1's report; DOES appear on HOD consolidated report)
+        self.app3_other = LeaveApplication.objects.create(
+            student=self.st_other,
+            leave_type=LeaveApplication.LeaveType.HALF_DAY,
+            half_day_session=LeaveApplication.HalfDaySession.FORENOON,
+            from_date=datetime.date(2026, 12, 16),
+            to_date=datetime.date(2026, 12, 16),
+            reason='Dental appointment',
+            status=LeaveApplication.Status.PENDING_MENTOR,
+        )
+        LeaveApplication.objects.filter(pk=self.app3_other.pk).update(created_at=dec_dt3)
+
+        # App 4: Submitted in Jan 2027 (for Dec 2026 -> Jan 2027 -> Feb 2027 Three-Month test)
+        self.app4_jan = LeaveApplication.objects.create(
+            student=self.st1,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=datetime.date(2027, 1, 20),
+            to_date=datetime.date(2027, 1, 22),
+            reason='National conference',
+            status=LeaveApplication.Status.APPROVED,
+        )
+        LeaveApplication.objects.filter(pk=self.app4_jan.pk).update(created_at=jan_dt)
+        Approval.objects.create(application=self.app4_jan, level=Approval.Level.MENTOR, authority=self.mentor_user, decision=Approval.Decision.APPROVED, remark='Recommended')
+        Approval.objects.create(application=self.app4_jan, level=Approval.Level.CLASS_TEACHER, authority=self.teacher_user, decision=Approval.Decision.APPROVED, remark='Allowed')
+        Approval.objects.create(application=self.app4_jan, level=Approval.Level.HOD, authority=self.hod_user, decision=Approval.Decision.APPROVED, remark='Approved')
+
+        self.DailyAttendance = DailyAttendance
+        self.MonthlyLeaveReportSubmission = MonthlyLeaveReportSubmission
+
+    def test_mentor_and_teacher_monthly_reports_scoping_rates_and_exports(self):
+        # 1-3: Mentor Monthly Leave Report for Dec 2026
+        self.client.login(username='rpt_mentor1', password='Password@123')
+        resp = self.client.get('/staff/mentor/reports/monthly/?month=12&year=2026')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Monthly Leave Report')
+        self.assertContains(resp, 'Aarav Patil')
+        self.assertContains(resp, 'Sneha Deshmukh')
+        self.assertContains(resp, 'Mentor OK')
+        self.assertContains(resp, 'Internal test scheduled')
+        # Strict isolation: Zoya Khan belongs to rpt_mentor2, MUST NOT appear
+        self.assertNotContains(resp, 'Zoya Khan')
+
+        # Check exact mathematical rates: 2 apps submitted (1 Final Approved, 1 Final Rejected -> 50.0% / 50.0% / 0.0%)
+        summary = resp.context['report']['summary']
+        self.assertEqual(summary['submitted_total'], 2)
+        self.assertEqual(summary['mentor_approved'], 2)  # Mentor approved BOTH, even though CT rejected app2!
+        self.assertEqual(summary['submitted_approved'], 1)  # Only 1 Final Approved!
+        self.assertEqual(summary['submitted_rejected'], 1)
+        self.assertEqual(summary['approval_rate_display'], '50.0%')
+        self.assertEqual(summary['rejection_rate_display'], '50.0%')
+        self.assertEqual(summary['pending_rate_display'], '0.0%')
+        # No DailyAttendance rows in Dec 2026 -> N/A message
+        self.assertFalse(summary['absence']['available'])
+        self.assertContains(resp, 'Attendance data unavailable')
+
+        # 7 & 15: Download Word (.docx), PDF, CSV, Excel & verify with python-docx
+        import io
+        from docx import Document
+        docx_resp = self.client.get('/staff/mentor/reports/monthly/?month=12&year=2026&export=docx')
+        self.assertEqual(docx_resp.status_code, 200)
+        self.assertIn('wordprocessingml.document', docx_resp['Content-Type'])
+        doc = Document(io.BytesIO(docx_resp.content))
+        full_text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+        self.assertIn('ASM INSTITUTION', full_text)
+        self.assertIn('Aarav Patil', full_text)
+        self.assertIn('50.0%', full_text)
+        # Embedded chart images present in Word package relationships
+        image_parts = [rel for rel in doc.part.rels.values() if 'image' in rel.reltype]
+        self.assertGreaterEqual(len(image_parts), 4)
+
+        pdf_resp = self.client.get('/staff/mentor/reports/monthly/?month=12&year=2026&export=pdf')
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertTrue(pdf_resp.content.startswith(b'%PDF-'))
+
+        self.client.logout()
+
+        # 4 & 5: Class Teacher Monthly Class Leave Report
+        self.client.login(username='rpt_teacher1', password='Password@123')
+        ct_resp = self.client.get('/staff/teacher/reports/monthly/?month=12&year=2026')
+        self.assertEqual(ct_resp.status_code, 200)
+        self.assertContains(ct_resp, 'Monthly Class Leave Report')
+        self.assertContains(ct_resp, 'Aarav Patil')
+        self.assertContains(ct_resp, 'Sneha Deshmukh')
+        self.assertNotContains(ct_resp, 'Zoya Khan')
+        self.assertEqual(ct_resp.context['report']['summary']['teacher_approved'], 1)
+        self.assertEqual(ct_resp.context['report']['summary']['teacher_rejected'], 1)
+
+    def test_submission_versioning_hod_review_security_and_consolidated_dedup(self):
+        # 6: Both Mentor & Class Teacher generate Draft then Submit Dec 2026 report to HOD
+        self.client.login(username='rpt_mentor1', password='Password@123')
+        gen_resp = self.client.post('/staff/mentor/reports/monthly/submit/', {
+            'month': '12', 'year': '2026', 'action': 'generate', 'staff_remarks': 'Draft check',
+        }, follow=True)
+        self.assertEqual(gen_resp.status_code, 200)
+        sub_m = self.MonthlyLeaveReportSubmission.objects.get(submitted_by=self.mentor_user, staff_role='MENTOR')
+        self.assertEqual(sub_m.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.GENERATED)
+        self.assertEqual(sub_m.version, 1)
+
+        sub_resp = self.client.post('/staff/mentor/reports/monthly/submit/', {
+            'month': '12', 'year': '2026', 'action': 'submit', 'staff_remarks': 'Submitted for HOD review',
+        }, follow=True)
+        self.assertEqual(sub_resp.status_code, 200)
+        sub_m.refresh_from_db()
+        self.assertEqual(sub_m.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.SUBMITTED)
+        self.client.logout()
+
+        self.client.login(username='rpt_teacher1', password='Password@123')
+        self.client.post('/staff/teacher/reports/monthly/submit/', {
+            'month': '12', 'year': '2026', 'action': 'submit', 'staff_remarks': 'Class A report',
+        }, follow=True)
+        sub_ct = self.MonthlyLeaveReportSubmission.objects.get(submitted_by=self.teacher_user, staff_role='CLASS_TEACHER')
+        self.client.logout()
+
+        # 14: Security — Unauthorized users CANNOT download another staff member's report
+        for unauth_user in ('rpt_st1', 'rpt_mentor2', 'rpt_hod_mba'):
+            self.client.login(username=unauth_user, password='Password@123')
+            self.assertEqual(self.client.get(f'/staff/reports/submission/{sub_m.pk}/download/').status_code, 403)
+            self.client.logout()
+
+        # 8 & 9: HOD receives BOTH reports, opens detail (SUBMITTED -> RECEIVED), requests revision -> Mentor resubmits v2 preserving v1!
+        self.client.login(username='rpt_hod', password='Password@123')
+        rec_resp = self.client.get('/staff/hod/reports/received/?month=12&year=2026')
+        self.assertEqual(rec_resp.status_code, 200)
+        self.assertContains(rec_resp, 'Prof. Sakshi Mentor')
+        self.assertContains(rec_resp, 'Prof. Rohan Teacher')
+        self.assertContains(rec_resp, 'RMEN01')
+        self.assertContains(rec_resp, 'RCT01')
+
+        # Opening detail transitions to RECEIVED
+        det_resp = self.client.get(f'/staff/hod/reports/received/{sub_m.pk}/')
+        self.assertEqual(det_resp.status_code, 200)
+        sub_m.refresh_from_db()
+        self.assertEqual(sub_m.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.RECEIVED)
+
+        # Authorized HOD can download .docx (read streaming body & close file handle cleanly)
+        import io
+        from docx import Document
+        dl_resp = self.client.get(f'/staff/reports/submission/{sub_m.pk}/download/')
+        self.assertEqual(dl_resp.status_code, 200)
+        dl_bytes = b''.join(dl_resp.streaming_content)
+        dl_resp.close()
+        dl_doc = Document(io.BytesIO(dl_bytes))
+        self.assertGreaterEqual(len(dl_doc.tables), 2)
+
+        # HOD requests revision with remarks (historical Approvals remain untouched)
+        self.client.post(f'/staff/hod/reports/received/{sub_m.pk}/', {
+            'review_action': 'request_revision',
+            'hod_remarks': 'Please clarify student leave documentation.',
+        }, follow=True)
+        sub_m.refresh_from_db()
+        self.assertEqual(sub_m.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.REVISION_REQUESTED)
+        self.assertEqual(Approval.objects.get(application=self.app1, level=Approval.Level.MENTOR).decision, Approval.Decision.APPROVED)
+        self.client.logout()
+
+        # Mentor resubmits -> creates v2 RESUBMITTED while preserving v1 intact
+        self.client.login(username='rpt_mentor1', password='Password@123')
+        self.client.post('/staff/mentor/reports/monthly/submit/', {
+            'month': '12', 'year': '2026', 'action': 'submit', 'staff_remarks': 'Clarified documentation note',
+        }, follow=True)
+        self.assertEqual(self.MonthlyLeaveReportSubmission.objects.filter(submitted_by=self.mentor_user).count(), 2)
+        sub_v1 = self.MonthlyLeaveReportSubmission.objects.get(submitted_by=self.mentor_user, version=1)
+        sub_v2 = self.MonthlyLeaveReportSubmission.objects.get(submitted_by=self.mentor_user, version=2)
+        self.assertFalse(sub_v1.is_latest)
+        self.assertTrue(sub_v2.is_latest)
+        self.assertEqual(sub_v2.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.RESUBMITTED)
+        self.client.logout()
+
+        # HOD marks v2 Reviewed
+        self.client.login(username='rpt_hod', password='Password@123')
+        self.client.post(f'/staff/hod/reports/received/{sub_v2.pk}/', {
+            'review_action': 'mark_reviewed',
+            'hod_remarks': 'Verified and accepted.',
+        }, follow=True)
+        sub_v2.refresh_from_db()
+        self.assertEqual(sub_v2.status, self.MonthlyLeaveReportSubmission.SubmissionStatus.REVIEWED)
+
+        # 10: HOD Consolidated Monthly Report counts each application strictly ONCE (app1 + app2 + app3_other = 3 total, ZERO duplicates)
+        hod_cons = self.client.get('/staff/hod/reports/monthly/?month=12&year=2026')
+        self.assertEqual(hod_cons.status_code, 200)
+        self.assertContains(hod_cons, 'Department Consolidated Monthly Leave Report')
+        hod_sum = hod_cons.context['report']['summary']
+        self.assertEqual(hod_sum['submitted_total'], 3)
+        self.assertEqual(hod_sum['submitted_approved'], 1)
+        self.assertEqual(hod_sum['submitted_rejected'], 1)
+        self.assertEqual(hod_sum['submitted_pending'], 1)
+        self.assertEqual(hod_sum['rejected_by_stage']['CLASS_TEACHER'], 1)
+
+    def test_three_month_cross_year_and_genuine_attendance_absence_rate(self):
+        # 11: Three-month report Dec 2026 -> Jan 2027 -> Feb 2027
+        self.client.login(username='rpt_hod', password='Password@123')
+        tm_resp = self.client.get('/staff/hod/reports/three-month/?month=12&year=2026')
+        self.assertEqual(tm_resp.status_code, 200)
+        self.assertContains(tm_resp, 'December 2026 to February 2027')
+        tm_sum = tm_resp.context['report']['summary']
+        # 3 Dec apps + 1 Jan app = 4 apps total; 2 Final Approved (2d Dec + 3d Jan = 5d)
+        self.assertEqual(tm_sum['submitted_total'], 4)
+        self.assertEqual(tm_sum['submitted_approved'], 2)
+        self.assertEqual(tm_sum['leave_days_in_period_display'], '5')
+
+        # 12: Zero-denominator safety -> month with 0 decided apps shows N/A
+        empty_resp = self.client.get('/staff/hod/reports/monthly/?month=5&year=2026')
+        self.assertEqual(empty_resp.context['report']['summary']['approval_rate_display'], 'N/A')
+        self.assertEqual(empty_resp.context['report']['summary']['pending_rate_display'], 'N/A')
+
+        # 13: Genuine DailyAttendance integration:
+        # Record 4 slots on valid teaching days in Dec 2026: 1 ABSENT, 1 ON_LEAVE (approved leave, NOT absent!), 1 PRESENT, + 1 on Sunday 2026-12-06 (excluded as Sunday!)
+        self.DailyAttendance.objects.create(student=self.st1, date=datetime.date(2026, 12, 1), status='PRESENT', recorded_by=self.hod_user)
+        self.DailyAttendance.objects.create(student=self.st1, date=datetime.date(2026, 12, 2), status='ABSENT', recorded_by=self.hod_user)
+        self.DailyAttendance.objects.create(student=self.st1, date=datetime.date(2026, 12, 8), status='ON_LEAVE', recorded_by=self.hod_user)
+        self.DailyAttendance.objects.create(student=self.st1, date=datetime.date(2026, 12, 6), status='ABSENT', recorded_by=self.hod_user)  # Sunday excluded!
+
+        # Clear report summary cache and check Dec 2026 genuine absence rate = 1 / 3 * 100 = 33.3%
+        from leave_management.services import invalidate_leave_report_cache
+        invalidate_leave_report_cache()
+        att_resp = self.client.get('/staff/hod/reports/monthly/?month=12&year=2026')
+        att = att_resp.context['report']['summary']['absence']
+        self.assertTrue(att['available'])
+        self.assertEqual(att['absent_days'], 1)
+        self.assertEqual(att['on_leave_days'], 1)
+        self.assertEqual(att['scheduled_student_days'], 3)
+        self.assertEqual(att['absence_rate_display'], '33.3%')

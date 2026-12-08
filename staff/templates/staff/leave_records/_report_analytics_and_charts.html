@@ -1,0 +1,141 @@
+<!-- Module 7: Statistical Rates, Genuine Attendance Check & Graphical Charts -->
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 24px;">
+    <!-- Stage Decision Breakdown -->
+    <div class="card">
+        <h3 class="card__title" style="margin-bottom: 8px;">Authority Stage Decisions vs Final Outcomes</h3>
+        <p style="font-size: 0.8rem; color: var(--color-gray-500); margin-bottom: 12px;">
+            Intermediate Mentor/Class Teacher approvals are tracked separately and do not count as Final HOD Approval.
+        </p>
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Authority Stage</th>
+                        <th>Approved</th>
+                        <th>Rejected</th>
+                        <th>Pending</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Stage 1: Mentor</strong></td>
+                        <td><span class="badge badge--approved">{{ report.summary.mentor_approved }}</span></td>
+                        <td><span class="badge badge--rejected">{{ report.summary.mentor_rejected }}</span></td>
+                        <td><span class="badge badge--pending">{{ report.summary.submitted_pending_mentor }}</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Stage 2: Class Teacher</strong></td>
+                        <td><span class="badge badge--approved">{{ report.summary.teacher_approved }}</span></td>
+                        <td><span class="badge badge--rejected">{{ report.summary.teacher_rejected }}</span></td>
+                        <td><span class="badge badge--pending">{{ report.summary.submitted_pending_teacher }}</span></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Stage 3: HOD (Final)</strong></td>
+                        <td><span class="badge badge--approved">{{ report.summary.hod_approved }}</span></td>
+                        <td><span class="badge badge--rejected">{{ report.summary.hod_rejected }}</span></td>
+                        <td><span class="badge badge--pending">{{ report.summary.submitted_pending_hod }}</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Formula Rates & Attendance/Absence Rate Card -->
+    <div class="card">
+        <h3 class="card__title" style="margin-bottom: 10px;">Decision Rates &amp; Attendance Analysis</h3>
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px;">
+            <div style="padding: 10px; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 8px; text-align: center;">
+                <span style="font-size: 0.72rem; color: #166534; font-weight: 700; display: block;">Approval Rate</span>
+                <strong style="font-size: 1.25rem; color: #15803d;">{{ report.summary.approval_rate_display }}</strong>
+                <small style="display: block; font-size: 0.68rem; color: #475569;">Approved / Decided ({{ report.summary.decided_total }})</small>
+            </div>
+            <div style="padding: 10px; border: 1px solid #fecaca; background: #fef2f2; border-radius: 8px; text-align: center;">
+                <span style="font-size: 0.72rem; color: #991b1b; font-weight: 700; display: block;">Rejection Rate</span>
+                <strong style="font-size: 1.25rem; color: #b91c1c;">{{ report.summary.rejection_rate_display }}</strong>
+                <small style="display: block; font-size: 0.68rem; color: #475569;">Rejected / Decided ({{ report.summary.decided_total }})</small>
+            </div>
+            <div style="padding: 10px; border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px; text-align: center;">
+                <span style="font-size: 0.72rem; color: #92400e; font-weight: 700; display: block;">Pending Rate</span>
+                <strong style="font-size: 1.25rem; color: #b45309;">{{ report.summary.pending_rate_display }}</strong>
+                <small style="display: block; font-size: 0.68rem; color: #475569;">Pending / Submitted ({{ report.summary.submitted_total }})</small>
+            </div>
+        </div>
+
+        {% if report.summary.absence.available %}
+        <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid #bfdbfe; background: #eff6ff;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <strong style="color: #0f2b4c;">Recorded Absence Rate:</strong>
+                <strong style="font-size: 1.1rem; color: #b91c1c;">{{ report.summary.absence.absence_rate_display }}</strong>
+            </div>
+            <small style="display: block; color: #334155; margin-top: 4px;">
+                {{ report.summary.absence.status_message }} Source: {{ report.summary.absence.source }} ({{ report.summary.absence.period_label }}).
+            </small>
+        </div>
+        {% else %}
+        <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc;">
+            <strong style="color: #334155; font-size: 0.85rem; display: block;">{{ report.summary.absence.status_message }}</strong>
+            <small style="display: block; color: #64748b; margin-top: 4px;">
+                Alternative verified metrics &bull; <strong>Approved Leave Days:</strong> {{ report.summary.leave_days_in_period_display }} d &bull;
+                <strong>Leave Application Rate:</strong> {{ report.summary.leave_application_rate_display }}
+                ({{ report.summary.submitted_total }} app(s) / {{ report.summary.students_covered_count }} student(s)).
+            </small>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Department / Class Breakdown Table (when present) -->
+{% if report.summary.department_class_breakdown %}
+<div class="card" style="margin-bottom: 24px;">
+    <h3 class="card__title" style="margin-bottom: 10px;">Applications Breakdown by Department &amp; Class/Division</h3>
+    <div class="table-wrapper table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Department</th>
+                    <th>Class / Division</th>
+                    <th>Submitted</th>
+                    <th>Final Approved</th>
+                    <th>Final Rejected</th>
+                    <th>Pending</th>
+                    <th>Approved Leave Days</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for dc in report.summary.department_class_breakdown %}
+                <tr>
+                    <td><strong>{{ dc.department_code }}</strong></td>
+                    <td>Division {{ dc.section }}</td>
+                    <td><strong>{{ dc.total }}</strong></td>
+                    <td><span class="badge badge--approved">{{ dc.approved }}</span></td>
+                    <td><span class="badge badge--rejected">{{ dc.rejected }}</span></td>
+                    <td><span class="badge badge--pending">{{ dc.pending }}</span></td>
+                    <td><strong>{{ dc.approved_days_display }} d</strong></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<!-- Institutional Charts Grid (Exact Same PNG Charts Embedded in Word .docx) -->
+{% if charts %}
+<div class="card" style="margin-bottom: 24px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;">
+        <div>
+            <h3 class="card__title" style="margin: 0 0 2px 0;">Graphical Leave Analytics</h3>
+            <p style="font-size: 0.8rem; color: var(--color-gray-500); margin: 0;">
+                Charts rendered directly from backend metrics and identically embedded into Word (.docx) &amp; PDF exports.
+            </p>
+        </div>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px;">
+        {% for ch in charts %}
+        <div style="border: 1px solid var(--color-gray-200); border-radius: 10px; padding: 10px; background: #ffffff;">
+            <img src="{{ ch.data_uri }}" alt="{{ ch.title }}" style="width: 100%; height: auto; display: block; border-radius: 6px;">
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
