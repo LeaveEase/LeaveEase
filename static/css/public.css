@@ -44,12 +44,16 @@ html {
     background-color: var(--light-bg);
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+    max-width: 100%;
 }
 
 body {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+    overflow-x: hidden;
+    max-width: 100%;
 }
 
 img {
@@ -1209,6 +1213,57 @@ a:hover {
     .footer-bottom-bar {
         flex-direction: column;
         text-align: center;
+    }
+}
+
+@media (max-width: 540px) {
+    .public-container {
+        padding: 0 16px;
+    }
+    .top-notice-bar {
+        font-size: 0.72rem;
+        text-align: center;
+    }
+    .top-notice-bar .public-container {
+        justify-content: center;
+        gap: 4px;
+    }
+    .navbar-brand {
+        gap: 10px;
+    }
+    .navbar-brand .brand-logo-asm {
+        height: 36px;
+    }
+    .navbar-brand .brand-divider {
+        height: 28px;
+    }
+    .navbar-brand .brand-logo-leaveease {
+        height: 30px;
+    }
+    .hero-section {
+        padding: 36px 0 40px;
+    }
+    .hero-title {
+        font-size: 1.75rem;
+    }
+    .hero-buttons {
+        flex-direction: column;
+        width: 100%;
+    }
+    .hero-buttons a {
+        width: 100%;
+        justify-content: center;
+    }
+    .features-strip-grid {
+        grid-template-columns: 1fr;
+    }
+    .navbar-actions {
+        flex-direction: column;
+        gap: 10px;
+    }
+    .navbar-actions a {
+        width: 100%;
+        justify-content: center;
     }
 }
 

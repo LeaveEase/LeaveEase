@@ -555,11 +555,13 @@ class StudentAcademicCalendarVisibilityTests(TestCase):
 
         self.client.login(username='vis_student', password='Password@123')
 
-        # 1. Default Student Dashboard renders Current Month & required heading
+        # 1. Default Student Dashboard renders Current Month & clean ASM's Academic Calendar heading
         dash_cur = self.client.get('/students/')
         self.assertEqual(dash_cur.status_code, 200)
-        self.assertContains(dash_cur, 'ASM Academic Calendar')
-        self.assertContains(dash_cur, 'Current Month &amp; Next Month')
+        self.assertContains(dash_cur, 'Academic Calendar')
+        self.assertNotContains(dash_cur, 'Current Month &amp; Next Month')
+        self.assertNotContains(dash_cur, 'Live Sync Active')
+        self.assertNotContains(dash_cur, 'Automatic Sundays')
         self.assertContains(dash_cur, datetime.date(cur_ym[0], cur_ym[1], 1).strftime('%B %Y'))
         self.assertContains(dash_cur, 'Sunday')
 

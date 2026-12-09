@@ -354,3 +354,37 @@
         grid-template-columns: 1fr;
     }
 }
+
+@media (max-width: 480px) {
+    .portal-auth-page {
+        padding: 12px 8px 24px 8px;
+    }
+
+    .portal-card {
+        padding: 20px 14px;
+        border-radius: 8px;
+    }
+
+    .portal-brand__wordmark {
+        font-size: 1.55rem;
+    }
+
+    .portal-page-title {
+        font-size: 1.15rem;
+    }
+
+    .portal-card .form-group input[type="text"],
+    .portal-card .form-group input[type="email"],
+    .portal-card .form-group input[type="password"],
+    .portal-card .form-group input[type="tel"],
+    .portal-card .form-group select {
+        font-size: 16px;
+        height: 46px;
+    }
+
+    .portal-btn-navy,
+    .portal-btn-green {
+        width: 100%;
+        padding: 12px 16px;
+    }
+}

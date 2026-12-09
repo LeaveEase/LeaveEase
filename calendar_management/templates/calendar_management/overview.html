@@ -1,7 +1,7 @@
 {% extends base_template|default:"calendar_management/base_calendar.html" %}
 
-{% block title %}{% if is_student_restricted %}ASM Academic Calendar – Current Month & Next Month{% else %}ASM Institution Academic Calendar{% endif %} – LeaveEase{% endblock %}
-{% block page_title %}{% if is_student_restricted %}ASM Academic Calendar – Current Month &amp; Next Month{% else %}ASM Institution Academic Calendar{% endif %}{% endblock %}
+{% block title %}{% if is_student_restricted %}ASM's Academic Calendar{% else %}ASM Institution Academic Calendar{% endif %} – LeaveEase{% endblock %}
+{% block page_title %}{% if is_student_restricted %}ASM's Academic Calendar{% else %}ASM Institution Academic Calendar{% endif %}{% endblock %}
 
 {% block content %}
 {% if is_student_restricted and student_cal %}

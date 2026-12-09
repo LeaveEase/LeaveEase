@@ -403,7 +403,7 @@ def _build_calendar_context(request, *, include_manage_form=False, form_override
         'prev_year_val': year - 1,
         'next_year_val': year + 1,
         'page_heading': (
-            'ASM Academic Calendar – Current Month & Next Month'
+            "ASM's Academic Calendar"
             if is_student
             else 'ASM Institution Academic Calendar'
         ),

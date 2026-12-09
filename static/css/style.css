@@ -44,6 +44,8 @@
 html {
     font-size: 16px;
     scroll-behavior: smooth;
+    overflow-x: hidden;
+    max-width: 100%;
 }
 
 body {
@@ -52,6 +54,8 @@ body {
     background: var(--color-gray-50);
     line-height: 1.6;
     min-height: 100vh;
+    overflow-x: hidden;
+    max-width: 100%;
 }
 
 a {
@@ -171,6 +175,8 @@ body.sidebar-drawer-open {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
 }
 
 /* ---------- Header ---------- */
@@ -258,6 +264,8 @@ body.sidebar-drawer-open {
 .content {
     padding: 28px;
     flex: 1;
+    min-width: 0;
+    max-width: 100%;
 }
 
 /* ---------- Cards ---------- */
@@ -267,6 +275,8 @@ body.sidebar-drawer-open {
     box-shadow: var(--shadow-sm);
     padding: 24px;
     margin-bottom: 20px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .card__title {
@@ -451,8 +461,12 @@ body.sidebar-drawer-open {
 }
 
 /* ---------- Tables ---------- */
-.table-wrapper {
+.table-wrapper,
+.table-responsive {
+    width: 100%;
+    max-width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -818,7 +832,9 @@ table tr:hover {
         grid-template-columns: 1fr;
     }
 
-    .table-wrapper {
+    .table-wrapper,
+    .table-responsive {
+        width: 100%;
         -webkit-overflow-scrolling: touch;
         max-width: 100%;
     }
@@ -827,6 +843,42 @@ table tr:hover {
     table td {
         padding: 10px 12px;
         font-size: 0.85rem;
+    }
+
+    .form-group input,
+    .form-group select,
+    .form-group textarea,
+    .form-select,
+    .form-input {
+        font-size: 16px;
+        min-height: 42px;
+    }
+
+    .btn {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+    }
+
+    .btn--sm {
+        min-height: 36px;
+        padding: 6px 12px;
+    }
+
+    .section-card {
+        padding: 18px 16px;
+    }
+
+    .section-card__header {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .pagination-bar {
+        flex-direction: column;
+        align-items: flex-start;
     }
 
     .print-sheet {
@@ -853,6 +905,25 @@ table tr:hover {
 
     .stat-card__label {
         font-size: 0.78rem;
+    }
+
+    .profile-hero {
+        padding: 18px 14px;
+    }
+
+    .profile-hero__identity {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .action-bar {
+        width: 100%;
+    }
+
+    .action-bar > .btn,
+    .action-bar > a.btn {
+        flex: 1 1 auto;
     }
 }
 
@@ -2003,20 +2074,25 @@ table tr:hover {
 
 .asm-cal-main-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 310px;
+    grid-template-columns: minmax(0, 1fr) 290px;
     gap: 18px;
     align-items: start;
 }
 
+.asm-cal-main-grid > * {
+    min-width: 0;
+}
+
 .asm-cal-scroll {
     width: 100%;
+    max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
 }
 
 .asm-cal-grid {
     width: 100%;
-    min-width: 680px;
+    min-width: 560px;
     border-collapse: separate;
     border-spacing: 6px;
     table-layout: fixed;
@@ -2448,7 +2524,7 @@ table tr:hover {
     font-size: 0.85rem;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
     .asm-cal-main-grid {
         grid-template-columns: 1fr;
     }
@@ -2467,6 +2543,21 @@ table tr:hover {
         font-size: 1rem;
     }
 
+    .asm-cal-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .asm-cal-nav {
+        justify-content: space-between;
+    }
+
+    .asm-cal-legend {
+        gap: 10px 14px;
+        padding: 10px 12px;
+        font-size: 0.76rem;
+    }
+
     .asm-year-grid {
         grid-template-columns: 1fr;
     }
@@ -2477,8 +2568,50 @@ table tr:hover {
     }
 
     .asm-cal-cell {
-        height: 92px;
+        height: 88px;
         padding: 6px;
+    }
+
+    .asm-cal-status-pill {
+        font-size: 0.58rem;
+        padding: 2px 5px;
+    }
+
+    .asm-cal-holiday-name {
+        font-size: 0.7rem;
+    }
+}
+
+@media (max-width: 480px) {
+    .asm-cal-banner__brand {
+        gap: 10px;
+    }
+
+    .asm-cal-banner__logo {
+        width: 42px;
+        height: 42px;
+    }
+
+    .asm-cal-nav {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        width: 100%;
+    }
+
+    .asm-cal-nav .btn {
+        width: 100%;
+        font-size: 0.78rem;
+        padding: 8px 10px;
+    }
+
+    .asm-cal-view-switch {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .asm-cal-view-btn {
+        flex: 1;
+        text-align: center;
     }
 }
 

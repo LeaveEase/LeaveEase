@@ -1,18 +1,17 @@
 {% load static %}
-<!-- Student-Restricted Two-Month Academic Calendar Widget (Current Month & Next Month Only) -->
+<!-- Student Academic Calendar Widget -->
 <div class="asm-cal-banner">
     <div class="asm-cal-banner__brand">
         <img src="{% static 'images/asm_logo.png' %}" alt="ASM Institution Logo" class="asm-cal-banner__logo">
         <div>
-            <h2 class="asm-cal-banner__title">ASM Academic Calendar &ndash; Current Month &amp; Next Month</h2>
+            <h2 class="asm-cal-banner__title">ASM's Academic Calendar</h2>
             <p class="asm-cal-banner__subtitle">
-                Live official ASM Institution Academic Calendar (Automatic Sundays &amp; HOD-Approved Holidays).
+                ASM Institution Academic Schedule &amp; Holidays
             </p>
         </div>
     </div>
     <div class="asm-cal-banner__meta">
         <span class="asm-cal-ay-badge" id="asmStudentCalAy">Academic Year {{ student_cal.calendar_grid.academic_year_label }}</span>
-        <span class="asm-cal-ay-badge" id="asmStudentCalSyncBadge">Live Sync Active</span>
     </div>
 </div>
 
@@ -26,7 +25,7 @@
      data-active-month="{{ student_cal.active_month.month }}"
      data-cache-ver="{{ student_cal.cache_version }}">
 
-    <!-- Navigation Restricted Strictly to Current Month & Next Month -->
+    <!-- Calendar Month Navigation -->
     <div class="asm-cal-toolbar">
         <div class="asm-cal-nav">
             {% if student_cal.can_go_prev %}
@@ -41,8 +40,7 @@
                         class="btn btn--outline btn--sm"
                         id="asmStudentPrevBtn"
                         disabled
-                        aria-disabled="true"
-                        title="Previous months before {{ student_cal.current_month.label }} are not accessible">
+                        aria-disabled="true">
                     &larr; Previous Month
                 </button>
             {% endif %}
@@ -59,15 +57,10 @@
                         class="btn btn--outline btn--sm"
                         id="asmStudentNextBtn"
                         disabled
-                        aria-disabled="true"
-                        title="Months beyond {{ student_cal.next_month.label }} are not accessible">
+                        aria-disabled="true">
                     Next Month &rarr;
                 </button>
             {% endif %}
-
-            <button type="button" class="btn btn--outline btn--sm" id="asmStudentRefreshBtn" title="Fetch latest HOD calendar updates">
-                Refresh
-            </button>
         </div>
 
         <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -77,7 +70,7 @@
                 {{ student_cal.calendar_grid.holidays_count }} Holiday(s)
             </span>
 
-            <div class="asm-cal-view-switch" role="tablist" aria-label="Allowed student calendar months">
+            <div class="asm-cal-view-switch" role="tablist" aria-label="Academic calendar months">
                 <a href="?year={{ student_cal.current_month.year }}&amp;month={{ student_cal.current_month.month }}"
                    id="asmStudentTabCurrent"
                    data-student-nav="current"
@@ -98,7 +91,7 @@
     <div class="asm-cal-legend">
         <span class="asm-cal-legend__item">
             <span class="asm-cal-dot asm-cal-dot--holiday"></span>
-            Red = Holiday (Sundays &amp; HOD Approved Holidays)
+            Red = Holiday
         </span>
         <span class="asm-cal-legend__item">
             <span class="asm-cal-dot asm-cal-dot--today"></span>
@@ -118,7 +111,7 @@
         <div>
             <!-- Monthly Grid -->
             <div class="asm-cal-scroll">
-                <table class="asm-cal-grid" aria-label="ASM Academic Calendar – Current Month &amp; Next Month">
+                <table class="asm-cal-grid" aria-label="ASM's Academic Calendar">
                     <thead>
                         <tr>
                             {% for day_header in student_cal.calendar_grid.weekday_headers %}
@@ -179,7 +172,7 @@
             <!-- Holidays & Descriptions for Selected Month -->
             <div style="margin-top: 18px;" id="asmStudentMonthHolidays">
                 <h4 style="margin: 0 0 10px 0; font-size: 0.94rem; color: #0f2b4c;">
-                    Official Holidays in {{ student_cal.calendar_grid.month_year_label }}
+                    Holidays in {{ student_cal.calendar_grid.month_year_label }}
                 </h4>
                 {% if student_cal.holidays_in_month %}
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px;">
@@ -204,11 +197,11 @@
             </div>
         </div>
 
-        <!-- Upcoming Holidays Strictly Scoped to Current Month & Next Month -->
-        <aside class="asm-cal-upcoming-card" aria-label="Upcoming Holidays in Current and Next Month">
+        <!-- Upcoming Holidays Card -->
+        <aside class="asm-cal-upcoming-card" aria-label="Upcoming Holidays">
             <h3 class="card__title" style="margin: 0 0 4px 0; font-size: 1rem;">Upcoming Holidays</h3>
             <p style="margin: 0; font-size: 0.78rem; color: var(--color-gray-500);">
-                Current Month &amp; Next Month only.
+                Upcoming institutional holidays.
             </p>
             <ul class="asm-cal-upcoming-list" id="asmStudentUpcomingList">
                 {% for up in student_cal.upcoming_holidays %}
@@ -240,7 +233,7 @@
                     </div>
                 </li>
                 {% empty %}
-                <li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays in the current or next month.</li>
+                <li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays scheduled.</li>
                 {% endfor %}
             </ul>
         </aside>
@@ -266,8 +259,6 @@
     var summaryEl = document.getElementById('asmStudentCalSummary');
     var monthHolidaysEl = document.getElementById('asmStudentMonthHolidays');
     var upcomingListEl = document.getElementById('asmStudentUpcomingList');
-    var syncBadgeEl = document.getElementById('asmStudentCalSyncBadge');
-    var refreshBtn = document.getElementById('asmStudentRefreshBtn');
 
     function esc(str) {
         return String(str == null ? '' : str)
@@ -466,7 +457,7 @@
         // Render Month Holidays detail cards
         if (monthHolidaysEl) {
             var hols = data.holidays_in_month || [];
-            var mHtml = '<h4 style="margin: 0 0 10px 0; font-size: 0.94rem; color: #0f2b4c;">Official Holidays in ' + esc(data.active_month.label) + '</h4>';
+            var mHtml = '<h4 style="margin: 0 0 10px 0; font-size: 0.94rem; color: #0f2b4c;">Holidays in ' + esc(data.active_month.label) + '</h4>';
             if (hols.length) {
                 mHtml += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px;">' + hols.map(function (h) {
                     var borderCol = h.has_department_holiday ? '#c4b5fd' : '#fca5a5';
@@ -516,15 +507,8 @@
                         + '</li>';
                 }).join('');
             } else {
-                upcomingListEl.innerHTML = '<li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays in the current or next month.</li>';
+                upcomingListEl.innerHTML = '<li style="font-size: 0.82rem; color: var(--color-gray-500);">No upcoming holidays scheduled.</li>';
             }
-        }
-
-        if (syncBadgeEl) {
-            var now = new Date();
-            var hh = String(now.getHours()).padStart(2, '0');
-            var mm = String(now.getMinutes()).padStart(2, '0');
-            syncBadgeEl.textContent = 'Synced ' + hh + ':' + mm;
         }
     }
 
@@ -561,12 +545,6 @@
             fetchCalendar(curYear, curMonth, true, true);
         }
     });
-
-    if (refreshBtn) {
-        refreshBtn.addEventListener('click', function () {
-            fetchCalendar(activeYear, activeMonth, false, true);
-        });
-    }
 
     window.addEventListener('focus', function () {
         fetchCalendar(activeYear, activeMonth, false, false);

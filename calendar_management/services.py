@@ -772,7 +772,7 @@ def build_student_calendar_payload(
     next_label = date(next_ym[0], next_ym[1], 1).strftime('%B %Y')
 
     return {
-        'heading': 'ASM Academic Calendar – Current Month & Next Month',
+        'heading': "ASM's Academic Calendar",
         'slot': slot,
         'is_current_slot': is_current_slot,
         'can_go_prev': not is_current_slot,
