@@ -528,9 +528,16 @@
         }
     }
 
-    function fetchCalendar(year, month, updateHistory) {
+    var lastFetchAt = Date.now();
+
+    function fetchCalendar(year, month, updateHistory, force) {
         if (!apiUrl) return;
-        var url = apiUrl + '?year=' + encodeURIComponent(year) + '&month=' + encodeURIComponent(month) + '&_t=' + Date.now();
+        var nowMs = Date.now();
+        if (!force && (nowMs - lastFetchAt) < 20000) {
+            return;
+        }
+        lastFetchAt = nowMs;
+        var url = apiUrl + '?year=' + encodeURIComponent(year) + '&month=' + encodeURIComponent(month) + '&_t=' + nowMs;
         fetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (resp) { return resp.ok ? resp.json() : null; })
             .then(function (data) {
@@ -549,32 +556,32 @@
         e.preventDefault();
         var slot = navEl.getAttribute('data-student-nav');
         if (slot === 'next') {
-            fetchCalendar(nextYear, nextMonth, true);
+            fetchCalendar(nextYear, nextMonth, true, true);
         } else if (slot === 'current') {
-            fetchCalendar(curYear, curMonth, true);
+            fetchCalendar(curYear, curMonth, true, true);
         }
     });
 
     if (refreshBtn) {
         refreshBtn.addEventListener('click', function () {
-            fetchCalendar(activeYear, activeMonth, false);
+            fetchCalendar(activeYear, activeMonth, false, true);
         });
     }
 
     window.addEventListener('focus', function () {
-        fetchCalendar(activeYear, activeMonth, false);
+        fetchCalendar(activeYear, activeMonth, false, false);
     });
 
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') {
-            fetchCalendar(activeYear, activeMonth, false);
+            fetchCalendar(activeYear, activeMonth, false, false);
         }
     });
 
     setInterval(function () {
         if (document.visibilityState === 'visible') {
-            fetchCalendar(activeYear, activeMonth, false);
+            fetchCalendar(activeYear, activeMonth, false, true);
         }
-    }, 30000);
+    }, 90000);
 })();
 </script>

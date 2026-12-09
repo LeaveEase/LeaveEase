@@ -93,13 +93,15 @@
                         <span class="badge badge--approved" title="Stage 2 Approved">&#10003; Approved</span>
                     </td>
                     <td>
-                        {% if app.documents.all %}
+                        {% with doc_count=app.documents.all|length %}
+                        {% if doc_count %}
                             <span style="color: var(--color-primary); font-size: 0.85rem; font-weight: 600;">
-                                &#128196; {{ app.documents.count }} file(s)
+                                &#128196; {{ doc_count }} file(s)
                             </span>
                         {% else %}
                             <span style="color: var(--color-gray-500); font-size: 0.85rem;">None</span>
                         {% endif %}
+                        {% endwith %}
                     </td>
                     <td>
                         <span style="font-size: 0.8rem; color: var(--color-gray-500);">{{ app.created_at|date:"d M, h:i A" }}</span>

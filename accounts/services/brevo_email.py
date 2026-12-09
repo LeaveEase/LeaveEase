@@ -285,6 +285,73 @@ def send_staff_approval_email(
     return _post_brevo_email(recipient_email, subject, html_content, text_content)
 
 
+def send_leave_stage_notification_email(
+    *,
+    recipient_email: str,
+    recipient_name: str,
+    application_id: int,
+    student_name: str,
+    roll_number: str,
+    stage_label: str,
+    outcome_summary: str,
+    remark: str = "",
+) -> Tuple[bool, str]:
+    """
+    Sends a safe, non-blocking Brevo notification when a leave stage decision is recorded.
+    Never logs credentials or exposes secrets; callers handle failed delivery gracefully.
+    """
+    from html import escape
+    if not recipient_email or not recipient_email.strip():
+        return False, "Recipient email address is unavailable."
+
+    safe_recipient = escape(recipient_name or "User")
+    safe_student = escape(student_name or "Student")
+    safe_roll = escape(roll_number or "-")
+    safe_stage = escape(stage_label)
+    safe_outcome = escape(outcome_summary)
+    safe_remark = escape(remark.strip()) if remark and remark.strip() else "No remarks recorded."
+
+    subject = f"LeaveEase Leave Update (#{application_id}) – {stage_label}"
+    html_content = f"""<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#f4f7f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 14px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          <td style="background-color:#0f2b4c;padding:20px 28px;text-align:center;">
+            <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#cbd5e1;">ASM Institution</div>
+            <h1 style="margin:4px 0 0;font-size:22px;color:#ffffff;">Leave<span style="color:#22c55e;">Ease</span></h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px 28px;">
+            <p style="margin-top:0;">Dear <strong>{safe_recipient}</strong>,</p>
+            <p>Leave application <strong>#{application_id}</strong> for <strong>{safe_student}</strong> (Roll No: <strong>{safe_roll}</strong>) has been updated at <strong>{safe_stage}</strong>.</p>
+            <div style="background:#f8fafc;border-left:4px solid #0f2b4c;padding:12px 16px;border-radius:4px;margin:16px 0;">
+              <div><strong>Status:</strong> {safe_outcome}</div>
+              <div style="margin-top:6px;"><strong>Remarks:</strong> {safe_remark}</div>
+            </div>
+            <p style="font-size:13px;color:#64748b;margin-bottom:0;">Please log in to the LeaveEase portal to view complete details.<br><br>Regards,<br><strong>LeaveEase – ASM Institution</strong></p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+    text_content = (
+        f"Dear {recipient_name or 'User'},\n\n"
+        f"Leave application #{application_id} for {student_name} (Roll No: {roll_number}) "
+        f"has been updated at {stage_label}.\n"
+        f"Status: {outcome_summary}\n"
+        f"Remarks: {remark.strip() if remark and remark.strip() else 'No remarks recorded.'}\n\n"
+        "Please log in to LeaveEase to view details.\n\n"
+        "Regards,\nLeaveEase - ASM Institution\n"
+    )
+    return _post_brevo_email(recipient_email.strip(), subject, html_content, text_content)
+
+
 def send_staff_rejection_email(
     recipient_email: str,
     full_name: str,
@@ -333,3 +400,70 @@ def send_staff_rejection_email(
         "Regards,\nLeaveEase Administration\nASM Institution\n"
     )
     return _post_brevo_email(recipient_email, subject, html_content, text_content)
+
+
+def send_leave_stage_notification_email(
+    *,
+    recipient_email: str,
+    recipient_name: str,
+    application_id: int,
+    student_name: str,
+    roll_number: str,
+    stage_label: str,
+    outcome_summary: str,
+    remark: str = "",
+) -> Tuple[bool, str]:
+    """
+    Sends a safe, non-blocking Brevo notification when a leave stage decision is recorded.
+    Never logs credentials or exposes secrets; callers handle failed delivery gracefully.
+    """
+    from html import escape
+    if not recipient_email or not recipient_email.strip():
+        return False, "Recipient email address is unavailable."
+
+    safe_recipient = escape(recipient_name or "User")
+    safe_student = escape(student_name or "Student")
+    safe_roll = escape(roll_number or "-")
+    safe_stage = escape(stage_label)
+    safe_outcome = escape(outcome_summary)
+    safe_remark = escape(remark.strip()) if remark and remark.strip() else "No remarks recorded."
+
+    subject = f"LeaveEase Leave Update (#{application_id}) – {stage_label}"
+    html_content = f"""<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#f4f7f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 14px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          <td style="background-color:#0f2b4c;padding:20px 28px;text-align:center;">
+            <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#cbd5e1;">ASM Institution</div>
+            <h1 style="margin:4px 0 0;font-size:22px;color:#ffffff;">Leave<span style="color:#22c55e;">Ease</span></h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px 28px;">
+            <p style="margin-top:0;">Dear <strong>{safe_recipient}</strong>,</p>
+            <p>Leave application <strong>#{application_id}</strong> for <strong>{safe_student}</strong> (Roll No: <strong>{safe_roll}</strong>) has been updated at <strong>{safe_stage}</strong>.</p>
+            <div style="background:#f8fafc;border-left:4px solid #0f2b4c;padding:12px 16px;border-radius:4px;margin:16px 0;">
+              <div><strong>Status:</strong> {safe_outcome}</div>
+              <div style="margin-top:6px;"><strong>Remarks:</strong> {safe_remark}</div>
+            </div>
+            <p style="font-size:13px;color:#64748b;margin-bottom:0;">Please log in to the LeaveEase portal to view complete details.<br><br>Regards,<br><strong>LeaveEase – ASM Institution</strong></p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+    text_content = (
+        f"Dear {recipient_name or 'User'},\n\n"
+        f"Leave application #{application_id} for {student_name} (Roll No: {roll_number}) "
+        f"has been updated at {stage_label}.\n"
+        f"Status: {outcome_summary}\n"
+        f"Remarks: {remark.strip() if remark and remark.strip() else 'No remarks recorded.'}\n\n"
+        "Please log in to LeaveEase to view details.\n\n"
+        "Regards,\nLeaveEase - ASM Institution\n"
+    )
+    return _post_brevo_email(recipient_email.strip(), subject, html_content, text_content)

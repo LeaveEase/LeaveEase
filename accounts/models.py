@@ -11,7 +11,10 @@ Models:
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.cache import cache
 from django.db import models
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 
 
 class Department(models.Model):
@@ -278,13 +281,33 @@ def is_unapproved_staff_user(user) -> bool:
     """
     Safely checks whether a staff user is linked to a non-approved StaffRegistrationRequest
     without triggering RelatedObjectDoesNotExist on users created outside public registration.
+    Result is cached per user ID and invalidated via signal on StaffRegistrationRequest changes.
     """
-    if not user or getattr(user, 'is_superuser', False):
+    if not user or not getattr(user, 'pk', None) or getattr(user, 'is_superuser', False):
         return False
     if getattr(user, 'role', None) not in (User.Role.MENTOR, User.Role.CLASS_TEACHER, User.Role.HOD):
         return False
-    req = StaffRegistrationRequest.objects.filter(approved_user=user).first()
-    return bool(req and req.status != StaffRegistrationRequest.Status.APPROVED)
+
+    cache_key = f'staff_unapproved:{user.pk}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return bool(cached)
+
+    req_status = (
+        StaffRegistrationRequest.objects
+        .filter(approved_user_id=user.pk)
+        .values_list('status', flat=True)
+        .first()
+    )
+    unapproved = bool(req_status and req_status != StaffRegistrationRequest.Status.APPROVED)
+    cache.set(cache_key, 1 if unapproved else 0, timeout=120)
+    return unapproved
+
+
+@receiver([post_save, post_delete], sender=StaffRegistrationRequest, dispatch_uid='invalidate_staff_approval_cache')
+def _invalidate_staff_approval_cache(sender, instance, **kwargs):
+    if getattr(instance, 'approved_user_id', None):
+        cache.delete(f'staff_unapproved:{instance.approved_user_id}')
 
 
 class AccountLifecycleAudit(models.Model):

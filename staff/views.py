@@ -14,17 +14,21 @@ Implements the complete Mentor Dashboard:
 """
 
 import calendar
+import logging
 import os
 from urllib.parse import urlencode
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+
+logger = logging.getLogger('staff')
 
 from LeaveEase.storage import build_protected_file_response
 from accounts.decorators import role_required
@@ -50,13 +54,6 @@ from calendar_management.views import (
     handle_hod_load_festivals,
     handle_hod_reject_holiday,
     handle_hod_sunday_working_day,
-)
-from leave_management.charts import build_report_charts
-from leave_management.docx_reports import (
-    build_docx_http_response,
-    build_leave_report_docx_bytes,
-    build_leave_report_pdf_bytes,
-    build_pdf_http_response,
 )
 from leave_management.models import Approval, LeaveApplication, LeaveDocument, MonthlyLeaveReportSubmission
 from leave_management.services import (
@@ -101,6 +98,200 @@ def _get_mentor_profile(user):
     if not user or not getattr(user, 'pk', None):
         return None
     return StaffProfile.objects.select_related('department').filter(user=user).first()
+
+
+def _dispatch_leave_stage_notification(application, *, stage_level: str, decision: str, remark: str):
+    """
+    Sends non-blocking Brevo email notifications strictly AFTER transaction commit.
+    Never raises or rolls back an already saved decision; logs delivery errors cleanly.
+    Returns (attempted: bool, delivered: bool, error_msg: str).
+    """
+    if not getattr(settings, 'LEAVE_EMAIL_NOTIFICATIONS_ENABLED', True):
+        return False, False, ''
+
+    try:
+        from accounts.services.brevo_email import send_leave_stage_notification_email
+        student = application.student
+        student_user = student.user
+        student_name = student_user.get_full_name() or student_user.username
+        roll_no = student.roll_number
+
+        targets = []
+        if decision == Approval.Decision.APPROVED:
+            if stage_level == Approval.Level.MENTOR:
+                stage_label = 'Stage 1: Mentor Review'
+                outcome_summary = 'Approved by Mentor — Forwarded to Class Teacher'
+                if student.class_teacher and student.class_teacher.email:
+                    targets.append((
+                        student.class_teacher.email,
+                        student.class_teacher.get_full_name() or student.class_teacher.username,
+                    ))
+            elif stage_level == Approval.Level.CLASS_TEACHER:
+                stage_label = 'Stage 2: Class Teacher Review'
+                outcome_summary = 'Approved by Class Teacher — Forwarded to HOD'
+                hod_profiles = StaffProfile.objects.select_related('user').filter(
+                    department=student.department,
+                    user__role=User.Role.HOD,
+                    user__is_active=True,
+                )
+                for hp in hod_profiles:
+                    if hp.user.email:
+                        targets.append((hp.user.email, hp.user.get_full_name() or hp.user.username))
+            else:
+                stage_label = 'Stage 3: HOD Final Review'
+                outcome_summary = 'FINAL APPROVED'
+                if student_user.email:
+                    targets.append((student_user.email, student_name))
+        else:
+            stage_label = {
+                Approval.Level.MENTOR: 'Stage 1: Mentor Review',
+                Approval.Level.CLASS_TEACHER: 'Stage 2: Class Teacher Review',
+                Approval.Level.HOD: 'Stage 3: HOD Final Review',
+            }.get(stage_level, 'Leave Review')
+            outcome_summary = f'REJECTED ({stage_label})'
+            if student_user.email:
+                targets.append((student_user.email, student_name))
+
+        if not targets:
+            return False, False, ''
+
+        all_ok = True
+        last_err = ''
+        for email, name in targets:
+            ok, err = send_leave_stage_notification_email(
+                recipient_email=email,
+                recipient_name=name,
+                application_id=application.pk,
+                student_name=student_name,
+                roll_number=roll_no,
+                stage_label=stage_label,
+                outcome_summary=outcome_summary,
+                remark=remark,
+            )
+            if not ok:
+                all_ok = False
+                last_err = err
+                logger.warning(
+                    "Leave notification email failed (non-fatal) for app #%s (%s): %s",
+                    application.pk, stage_level, err,
+                )
+        return True, all_ok, last_err
+    except Exception:
+        logger.exception("Unexpected error dispatching leave notification for app #%s", application.pk)
+        return True, False, 'Email notification delivery failed.'
+
+
+def _execute_leave_stage_decision(
+    request,
+    application: LeaveApplication,
+    *,
+    level: str,
+    expected_status: str,
+    approved_next_status: str,
+    rejection_stage: str,
+    decision: str,
+    remark: str,
+    already_decided_url_name: str,
+    success_redirect_name: str,
+    already_decided_message: str,
+):
+    """
+    Transactionally records an Approval row and advances/halts LeaveApplication status.
+    Locks ONLY the LeaveApplication table row (no nullable select_related outer joins,
+    guaranteeing compatibility with PostgreSQL `SELECT ... FOR UPDATE`).
+    """
+    pk = application.pk
+    already_decided = False
+
+    try:
+        with transaction.atomic():
+            app_locked = LeaveApplication.objects.select_for_update().get(pk=pk)
+            if (
+                app_locked.status != expected_status
+                or Approval.objects.filter(application=app_locked, level=level).exists()
+            ):
+                already_decided = True
+            else:
+                Approval.objects.create(
+                    application=app_locked,
+                    level=level,
+                    authority=request.user,
+                    decision=decision,
+                    remark=remark,
+                )
+
+                if decision == Approval.Decision.APPROVED:
+                    app_locked.status = approved_next_status
+                    app_locked.save(update_fields=['status', 'updated_at'])
+                else:
+                    app_locked.status = LeaveApplication.Status.REJECTED
+                    app_locked.rejection_stage = rejection_stage
+                    app_locked.save(update_fields=['status', 'rejection_stage', 'updated_at'])
+    except (IntegrityError, DatabaseError) as exc:
+        logger.exception(
+            "Database error while recording %s decision on leave application #%s by user %s",
+            level, pk, request.user.pk,
+        )
+        if isinstance(exc, IntegrityError) or Approval.objects.filter(application_id=pk, level=level).exists():
+            messages.error(request, already_decided_message)
+            return redirect(already_decided_url_name, pk=pk)
+        messages.error(
+            request,
+            "Unable to save your review decision right now due to a database error. No partial changes were saved; please try again.",
+        )
+        return redirect(already_decided_url_name, pk=pk)
+
+    if already_decided:
+        messages.error(request, already_decided_message)
+        return redirect(already_decided_url_name, pk=pk)
+
+    if decision == Approval.Decision.APPROVED:
+        if level == Approval.Level.MENTOR:
+            ct = application.student.class_teacher
+            teacher_name = ct.get_full_name() if ct else 'Assigned Class Teacher'
+            messages.success(
+                request,
+                f'Leave application #{pk} approved successfully and forwarded to Class Teacher ({teacher_name}).',
+            )
+        elif level == Approval.Level.CLASS_TEACHER:
+            messages.success(
+                request,
+                f'Leave application #{pk} approved successfully and forwarded to the HOD dashboard.',
+            )
+        else:
+            messages.success(
+                request,
+                f'Leave application #{pk} for student {application.student.roll_number} has been granted FINAL APPROVAL.',
+            )
+    else:
+        if level == Approval.Level.HOD:
+            messages.warning(
+                request,
+                f'Leave application #{pk} for student {application.student.roll_number} has been REJECTED at final stage.',
+            )
+        else:
+            messages.warning(
+                request,
+                f'Leave application #{pk} has been rejected with official remarks saved.',
+            )
+
+    attempted, delivered, _ = _dispatch_leave_stage_notification(
+        application,
+        stage_level=level,
+        decision=decision,
+        remark=remark,
+    )
+    if attempted and not delivered:
+        messages.info(
+            request,
+            'Decision saved. Email notification could not be delivered right now; all dashboards reflect the updated status.',
+        )
+
+    logger.info(
+        "Recorded %s %s decision for LeaveApplication #%s by user %s",
+        level, decision, pk, request.user.pk,
+    )
+    return redirect(success_redirect_name)
 
 
 LEAVE_NAV_CONFIG = {
@@ -251,6 +442,7 @@ def _export_report_response(request, report, scope: str, *, is_three_month: bool
     prepared_by = request.user.get_full_name() or request.user.username
 
     if export_fmt in ('word', 'docx'):
+        from leave_management.docx_reports import build_docx_http_response, build_leave_report_docx_bytes
         docx_bytes = build_leave_report_docx_bytes(
             report_data=report,
             variant=variant,
@@ -261,6 +453,7 @@ def _export_report_response(request, report, scope: str, *, is_three_month: bool
         return build_docx_http_response(docx_bytes, filename_stem=filename_stem)
 
     if export_fmt == 'pdf':
+        from leave_management.docx_reports import build_leave_report_pdf_bytes, build_pdf_http_response
         pdf_bytes = build_leave_report_pdf_bytes(
             report_data=report,
             variant=variant,
@@ -328,6 +521,7 @@ def _render_monthly_report(request, scope):
             export_fmt=export_fmt,
         )
 
+    from leave_management.charts import build_report_charts
     charts = build_report_charts(report, is_three_month=False)
     latest_submission = None
     version_history = []
@@ -430,6 +624,7 @@ def _render_three_month_report(request, scope):
             export_fmt=export_fmt,
         )
 
+    from leave_management.charts import build_report_charts
     charts = build_report_charts(report, is_three_month=True)
     latest_submission = None
     version_history = []
@@ -531,6 +726,7 @@ def _handle_staff_report_submission(request, scope: str, *, is_three_month: bool
     else:
         next_ver = 1
 
+    from leave_management.docx_reports import build_leave_report_docx_bytes
     scope_tag = '3month' if is_three_month else 'monthly'
     ver_label = f"Version {next_ver} ({'Submitted' if action == 'submit' else 'Generated Draft'})"
     docx_bytes = build_leave_report_docx_bytes(
@@ -896,42 +1092,19 @@ def mentor_application_detail(request, pk):
         if form.is_valid():
             decision = form.cleaned_data['decision']
             remark = form.cleaned_data.get('remark', '').strip()
-
-            with transaction.atomic():
-                app_locked = LeaveApplication.objects.select_for_update().select_related('student__user', 'student__class_teacher').get(pk=pk)
-                if app_locked.status != LeaveApplication.Status.PENDING_MENTOR or Approval.objects.filter(application=app_locked, level=Approval.Level.MENTOR).exists():
-                    messages.error(request, 'This leave application has already been reviewed at the Mentor stage.')
-                    return redirect('staff:mentor_application_detail', pk=pk)
-
-                # 1. Record Mentor Approval entry
-                Approval.objects.create(
-                    application=app_locked,
-                    level=Approval.Level.MENTOR,
-                    authority=request.user,
-                    decision=decision,
-                    remark=remark,
-                )
-
-                if decision == Approval.Decision.APPROVED:
-                    # Advance to Stage 2: Class Teacher
-                    app_locked.status = LeaveApplication.Status.PENDING_TEACHER
-                    app_locked.save()
-                    teacher_name = app_locked.student.class_teacher.get_full_name() if app_locked.student.class_teacher else 'Assigned Class Teacher'
-                    messages.success(
-                        request,
-                        f'Leave application #{app_locked.id} approved successfully and forwarded to Class Teacher ({teacher_name}).'
-                    )
-                else:
-                    # Halt workflow: REJECTED at Stage 1
-                    app_locked.status = LeaveApplication.Status.REJECTED
-                    app_locked.rejection_stage = 'MENTOR'
-                    app_locked.save()
-                    messages.warning(
-                        request,
-                        f'Leave application #{app_locked.id} has been rejected with official remarks saved.'
-                    )
-
-            return redirect('staff:mentor_pending')
+            return _execute_leave_stage_decision(
+                request,
+                application,
+                level=Approval.Level.MENTOR,
+                expected_status=LeaveApplication.Status.PENDING_MENTOR,
+                approved_next_status=LeaveApplication.Status.PENDING_TEACHER,
+                rejection_stage='MENTOR',
+                decision=decision,
+                remark=remark,
+                already_decided_url_name='staff:mentor_application_detail',
+                success_redirect_name='staff:mentor_pending',
+                already_decided_message='This leave application has already been reviewed at the Mentor stage.',
+            )
 
     context = {
         'application': application,
@@ -1221,40 +1394,19 @@ def teacher_application_detail(request, pk):
         if form.is_valid():
             decision = form.cleaned_data['decision']
             remark = form.cleaned_data.get('remark', '').strip()
-
-            with transaction.atomic():
-                app_locked = LeaveApplication.objects.select_for_update().get(pk=pk)
-                if app_locked.status != LeaveApplication.Status.PENDING_TEACHER or Approval.objects.filter(application=app_locked, level=Approval.Level.CLASS_TEACHER).exists():
-                    messages.error(request, 'This leave application is not awaiting Class Teacher review or has already been decided.')
-                    return redirect('staff:teacher_application_detail', pk=pk)
-
-                Approval.objects.create(
-                    application=app_locked,
-                    level=Approval.Level.CLASS_TEACHER,
-                    authority=request.user,
-                    decision=decision,
-                    remark=remark,
-                )
-
-                if decision == Approval.Decision.APPROVED:
-                    # Advance to Stage 3: HOD
-                    app_locked.status = LeaveApplication.Status.PENDING_HOD
-                    app_locked.save()
-                    messages.success(
-                        request,
-                        f'Leave application #{app_locked.id} approved successfully and forwarded to the HOD dashboard.'
-                    )
-                else:
-                    # Halt workflow: REJECTED at Stage 2
-                    app_locked.status = LeaveApplication.Status.REJECTED
-                    app_locked.rejection_stage = 'CLASS_TEACHER'
-                    app_locked.save()
-                    messages.warning(
-                        request,
-                        f'Leave application #{app_locked.id} has been rejected with official remarks saved.'
-                    )
-
-            return redirect('staff:teacher_pending')
+            return _execute_leave_stage_decision(
+                request,
+                application,
+                level=Approval.Level.CLASS_TEACHER,
+                expected_status=LeaveApplication.Status.PENDING_TEACHER,
+                approved_next_status=LeaveApplication.Status.PENDING_HOD,
+                rejection_stage='CLASS_TEACHER',
+                decision=decision,
+                remark=remark,
+                already_decided_url_name='staff:teacher_application_detail',
+                success_redirect_name='staff:teacher_pending',
+                already_decided_message='This leave application is not awaiting Class Teacher review or has already been decided.',
+            )
 
     context = {
         'application': application,
@@ -1487,38 +1639,19 @@ def hod_application_detail(request, pk):
         if form.is_valid():
             decision = form.cleaned_data['decision']
             remark = form.cleaned_data.get('remark', '').strip()
-
-            with transaction.atomic():
-                app_locked = LeaveApplication.objects.select_for_update().select_related('student').get(pk=pk)
-                if app_locked.status != LeaveApplication.Status.PENDING_HOD or Approval.objects.filter(application=app_locked, level=Approval.Level.HOD).exists():
-                    messages.error(request, 'This leave application is not awaiting HOD final review or has already been decided.')
-                    return redirect('staff:hod_application_detail', pk=pk)
-
-                Approval.objects.create(
-                    application=app_locked,
-                    level=Approval.Level.HOD,
-                    authority=request.user,
-                    decision=decision,
-                    remark=remark,
-                )
-
-                if decision == Approval.Decision.APPROVED:
-                    app_locked.status = LeaveApplication.Status.APPROVED
-                    app_locked.save()
-                    messages.success(
-                        request,
-                        f'Leave application #{app_locked.id} for student {app_locked.student.roll_number} has been granted FINAL APPROVAL.'
-                    )
-                else:
-                    app_locked.status = LeaveApplication.Status.REJECTED
-                    app_locked.rejection_stage = 'HOD'
-                    app_locked.save()
-                    messages.warning(
-                        request,
-                        f'Leave application #{app_locked.id} for student {app_locked.student.roll_number} has been REJECTED at final stage.'
-                    )
-
-            return redirect('staff:hod_pending')
+            return _execute_leave_stage_decision(
+                request,
+                application,
+                level=Approval.Level.HOD,
+                expected_status=LeaveApplication.Status.PENDING_HOD,
+                approved_next_status=LeaveApplication.Status.APPROVED,
+                rejection_stage='HOD',
+                decision=decision,
+                remark=remark,
+                already_decided_url_name='staff:hod_application_detail',
+                success_redirect_name='staff:hod_pending',
+                already_decided_message='This leave application is not awaiting HOD final review or has already been decided.',
+            )
 
     context = {
         'application': application,
@@ -2045,7 +2178,7 @@ def hod_review_staff_request(request, pk):
 
     with transaction.atomic():
         staff_req = get_object_or_404(
-            StaffRegistrationRequest.objects.select_for_update().select_related('department'),
+            StaffRegistrationRequest.objects.select_for_update(),
             pk=pk,
         )
 
@@ -2655,6 +2788,7 @@ def hod_received_report_detail(request, pk):
         months_meta=months_meta,
         paginate=False,
     )
+    from leave_management.charts import build_report_charts
     charts = build_report_charts(report, is_three_month=is_three_month)
     _, version_history = get_staff_report_submission_history(
         sub.submitted_by,

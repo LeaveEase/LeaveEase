@@ -214,7 +214,7 @@
                     This leave request has been verified and approved by the Mentor. Please record your official Stage 2 evaluation.
                 </p>
 
-                <form method="post" action="{% url 'staff:teacher_application_detail' application.pk %}">
+                <form method="post" action="{% url 'staff:teacher_application_detail' application.pk %}" data-leave-decision-form>
                     {% csrf_token %}
 
                     {% if form.non_field_errors %}
@@ -251,6 +251,7 @@
                         Rejecting will set the status to <strong>REJECTED</strong>, save your mandatory remarks, halt the workflow, and notify the student.
                     </p>
                 </form>
+                {% include "staff/leave_records/_decision_double_submit_guard.html" %}
 
             {% else %}
                 <!-- Already Reviewed Display -->

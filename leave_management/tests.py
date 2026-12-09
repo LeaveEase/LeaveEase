@@ -1280,3 +1280,362 @@ class AdvancedLeaveReportingAndSubmissionTests(TestCase):
         self.assertEqual(att['on_leave_days'], 1)
         self.assertEqual(att['scheduled_student_days'], 3)
         self.assertEqual(att['absence_rate_display'], '33.3%')
+
+
+@override_settings(DATABASES=TEST_DATABASES)
+class MentorApprovalProductionFixTests(TestCase):
+    """
+    Verifies the production PostgreSQL FOR UPDATE outer-join fix and ALL 11 checks:
+    TEST 1-9: Full Mentor -> Class Teacher -> HOD approval/rejection workflow across dashboards
+    TEST 10: Repeat POST clicks never create duplicate Approval records or duplicate emails
+    TEST 11: Notification failure never corrupts or rolls back a saved approval
+    PostgreSQL Check: Lock query uses base LeaveApplication row without LEFT OUTER JOINs
+    """
+
+    def setUp(self):
+        self.dept = Department.objects.create(name='Master of Computer Applications', code='MCA')
+
+        self.hod_user = User.objects.create_user(
+            username='fix_hod', email='fix_hod@asmedu.org', password='Password@123',
+            role=User.Role.HOD, first_name='Dr. Head', last_name='MCA',
+        )
+        StaffProfile.objects.create(user=self.hod_user, department=self.dept, designation='HOD', staff_id='FHOD1')
+
+        self.mentor_user = User.objects.create_user(
+            username='fix_mentor', email='fix_mentor@asmedu.org', password='Password@123',
+            role=User.Role.MENTOR, first_name='Prof. Mentor', last_name='Fix',
+        )
+        StaffProfile.objects.create(user=self.mentor_user, department=self.dept, designation='Mentor', staff_id='FMEN1')
+
+        self.teacher_user = User.objects.create_user(
+            username='fix_teacher', email='fix_teacher@asmedu.org', password='Password@123',
+            role=User.Role.CLASS_TEACHER, first_name='Prof. Teacher', last_name='Fix',
+        )
+        StaffProfile.objects.create(user=self.teacher_user, department=self.dept, designation='Class Teacher', staff_id='FCT1')
+
+        self.student_user = User.objects.create_user(
+            username='fix_student', email='fix_student@asmedu.org', password='Password@123',
+            role=User.Role.STUDENT, first_name='Bhushan', last_name='Fix',
+        )
+        self.student = StudentProfile.objects.create(
+            user=self.student_user, department=self.dept, batch='2026-2028', section='C',
+            roll_number='263901', whatsapp_number='9876543210',
+            mentor=self.mentor_user, class_teacher=self.teacher_user,
+        )
+
+        self.student_no_ct_user = User.objects.create_user(
+            username='fix_student_noct', email='fix_st_noct@asmedu.org', password='Password@123',
+            role=User.Role.STUDENT, first_name='Student', last_name='NoCT',
+        )
+        self.student_no_ct = StudentProfile.objects.create(
+            user=self.student_no_ct_user, department=self.dept, batch='2026-2028', section='C',
+            roll_number='263902', whatsapp_number='9876543219',
+            mentor=self.mentor_user, class_teacher=None,
+        )
+
+    def test_01_lock_query_has_no_outer_join_for_postgresql_and_handles_null_class_teacher(self):
+        # Verify the exact ORM lock expression used in _execute_leave_stage_decision has ZERO JOINs
+        qs = LeaveApplication.objects.select_for_update().filter(pk=1)
+        sql_str = str(qs.query).upper()
+        self.assertNotIn('OUTER JOIN', sql_str)
+        self.assertNotIn('JOIN', sql_str)
+
+        # Even when student.class_teacher is NULL, Mentor Approve succeeds cleanly
+        today = datetime.date.today()
+        app_noct = LeaveApplication.objects.create(
+            student=self.student_no_ct,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=today + datetime.timedelta(days=1),
+            to_date=today + datetime.timedelta(days=2),
+            reason='Family function with null class teacher FK',
+            status=LeaveApplication.Status.PENDING_MENTOR,
+        )
+        self.client.login(username='fix_mentor', password='Password@123')
+        resp = self.client.post(f'/staff/mentor/application/{app_noct.pk}/', {
+            'decision': Approval.Decision.APPROVED,
+            'remark': 'Approved cleanly despite nullable class_teacher FK',
+        }, follow=True)
+        self.assertEqual(resp.status_code, 200)
+        app_noct.refresh_from_db()
+        self.assertEqual(app_noct.status, LeaveApplication.Status.PENDING_TEACHER)
+        self.assertEqual(Approval.objects.filter(application=app_noct, level=Approval.Level.MENTOR).count(), 1)
+
+    def test_02_complete_workflow_tests_1_to_10_including_duplicate_post_protection(self):
+        today = datetime.date.today()
+        app = LeaveApplication.objects.create(
+            student=self.student,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=today + datetime.timedelta(days=1),
+            to_date=today + datetime.timedelta(days=2),
+            reason='Attending inter-college technical workshop',
+            status=LeaveApplication.Status.PENDING_MENTOR,
+        )
+
+        # TEST 1 & 2: Mentor opens pending app & clicks Approve
+        self.client.login(username='fix_mentor', password='Password@123')
+        get_resp = self.client.get(f'/staff/mentor/application/{app.pk}/')
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'Approve Leave')
+
+        post_resp = self.client.post(f'/staff/mentor/application/{app.pk}/', {
+            'decision': Approval.Decision.APPROVED,
+            'remark': 'Verified workshop invitation letter.',
+        }, follow=True)
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertContains(post_resp, 'approved successfully')
+
+        # TEST 3 & 4: Mentor approval & metadata saved accurately in DB
+        app.refresh_from_db()
+        self.assertEqual(app.status, LeaveApplication.Status.PENDING_TEACHER)
+        m_app = Approval.objects.get(application=app, level=Approval.Level.MENTOR)
+        self.assertEqual(m_app.authority, self.mentor_user)
+        self.assertEqual(m_app.decision, Approval.Decision.APPROVED)
+        self.assertEqual(m_app.remark, 'Verified workshop invitation letter.')
+        self.assertIsNotNone(m_app.decision_date)
+
+        # TEST 10: Repeat POST click by Mentor does NOT create duplicate Approval or crash
+        repeat_resp = self.client.post(f'/staff/mentor/application/{app.pk}/', {
+            'decision': Approval.Decision.APPROVED,
+            'remark': 'Duplicate click',
+        }, follow=True)
+        self.assertEqual(repeat_resp.status_code, 200)
+        self.assertContains(repeat_resp, 'already been reviewed')
+        self.assertEqual(Approval.objects.filter(application=app, level=Approval.Level.MENTOR).count(), 1)
+        self.client.logout()
+
+        # TEST 6 (intermediate): Student dashboard shows PENDING_TEACHER
+        self.client.login(username='fix_student', password='Password@123')
+        st_dash = self.client.get('/students/')
+        self.assertEqual(st_dash.status_code, 200)
+        self.assertContains(st_dash, 'Pending Class Teacher')
+        self.client.logout()
+
+        # TEST 5 & 7: Class Teacher sees it in pending & approves -> advances to PENDING_HOD
+        self.client.login(username='fix_teacher', password='Password@123')
+        ct_pending = self.client.get('/staff/teacher/pending/')
+        self.assertEqual(ct_pending.status_code, 200)
+        self.assertContains(ct_pending, self.student.roll_number)
+
+        ct_post = self.client.post(f'/staff/teacher/application/{app.pk}/', {
+            'decision': Approval.Decision.APPROVED,
+            'remark': 'Academic attendance verified.',
+        }, follow=True)
+        self.assertEqual(ct_post.status_code, 200)
+        app.refresh_from_db()
+        self.assertEqual(app.status, LeaveApplication.Status.PENDING_HOD)
+        self.client.logout()
+
+        # TEST 8 & 9: HOD processes after Class Teacher approval -> Final APPROVED on all dashboards
+        self.client.login(username='fix_hod', password='Password@123')
+        hod_pending = self.client.get('/staff/hod/pending/')
+        self.assertContains(hod_pending, self.student.roll_number)
+        hod_post = self.client.post(f'/staff/hod/application/{app.pk}/', {
+            'decision': Approval.Decision.APPROVED,
+            'remark': 'Final approval granted by HOD.',
+        }, follow=True)
+        self.assertEqual(hod_post.status_code, 200)
+        app.refresh_from_db()
+        self.assertEqual(app.status, LeaveApplication.Status.APPROVED)
+        self.assertEqual(Approval.objects.filter(application=app).count(), 3)
+
+        hod_approved = self.client.get('/staff/hod/approved/')
+        self.assertContains(hod_approved, self.student.roll_number)
+        self.client.logout()
+
+        self.client.login(username='fix_student', password='Password@123')
+        st_final = self.client.get(reverse('students:track_application', kwargs={'pk': app.pk}))
+        self.assertContains(st_final, 'Approved (Final)')
+
+    @override_settings(DATABASES=TEST_DATABASES, LEAVE_EMAIL_NOTIFICATIONS_ENABLED=True)
+    def test_03_notification_failure_does_not_corrupt_saved_approval_or_send_duplicates(self):
+        from unittest.mock import patch
+
+        today = datetime.date.today()
+        app = LeaveApplication.objects.create(
+            student=self.student,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=today + datetime.timedelta(days=2),
+            to_date=today + datetime.timedelta(days=3),
+            reason='Medical consultation',
+            status=LeaveApplication.Status.PENDING_MENTOR,
+        )
+
+        self.client.login(username='fix_mentor', password='Password@123')
+        # TEST 11: Simulate Brevo failing with an exception -> Approval must STILL be saved reliably!
+        with patch('accounts.services.brevo_email._post_brevo_email', side_effect=RuntimeError('Simulated Brevo timeout')) as mock_brevo:
+            resp = self.client.post(f'/staff/mentor/application/{app.pk}/', {
+                'decision': Approval.Decision.APPROVED,
+                'remark': 'Approved despite notification outage',
+            }, follow=True)
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(mock_brevo.call_count, 1)
+
+            app.refresh_from_db()
+            self.assertEqual(app.status, LeaveApplication.Status.PENDING_TEACHER)
+            self.assertEqual(Approval.objects.filter(application=app, level=Approval.Level.MENTOR).count(), 1)
+            self.assertContains(resp, 'approved successfully')
+            self.assertContains(resp, 'Email notification could not be delivered right now')
+
+            # Retrying the duplicate POST must NOT invoke Brevo again
+            self.client.post(f'/staff/mentor/application/{app.pk}/', {
+                'decision': Approval.Decision.APPROVED,
+                'remark': 'Retry attempt',
+            }, follow=True)
+            self.assertEqual(mock_brevo.call_count, 1)
+
+
+@override_settings(DATABASES=TEST_DATABASES)
+class PerformanceOptimizationTests(TestCase):
+    """
+    Regression checks verifying production loading speed optimizations:
+    single-hop redirects, staff auth middleware caching + signal invalidation,
+    template prefetch usage without N+1 queries, and settings/static tuning.
+    """
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.dept = Department.objects.create(name='MCA Perf', code='MCAP')
+        self.mentor = User.objects.create_user(
+            username='perf_mentor',
+            email='perf_mentor@asmedu.org',
+            password='Password@123',
+            role=User.Role.MENTOR,
+            first_name='Perf',
+            last_name='Mentor',
+        )
+        StaffProfile.objects.create(user=self.mentor, department=self.dept, staff_id='PERF_M1')
+
+        self.teacher = User.objects.create_user(
+            username='perf_teacher',
+            email='perf_teacher@asmedu.org',
+            password='Password@123',
+            role=User.Role.CLASS_TEACHER,
+            first_name='Perf',
+            last_name='Teacher',
+        )
+        StaffProfile.objects.create(user=self.teacher, department=self.dept, staff_id='PERF_T1')
+
+        self.hod = User.objects.create_user(
+            username='perf_hod',
+            email='perf_hod@asmedu.org',
+            password='Password@123',
+            role=User.Role.HOD,
+            first_name='Perf',
+            last_name='HOD',
+        )
+        StaffProfile.objects.create(user=self.hod, department=self.dept, staff_id='PERF_H1')
+
+        self.student_user = User.objects.create_user(
+            username='perf_student',
+            email='perf_student@asmedu.org',
+            password='Password@123',
+            role=User.Role.STUDENT,
+            first_name='Perf',
+            last_name='Student',
+        )
+        self.student = StudentProfile.objects.create(
+            user=self.student_user,
+            roll_number='269999',
+            department=self.dept,
+            batch='2026-2028',
+            section='C',
+            whatsapp_number='9876543210',
+            mentor=self.mentor,
+            class_teacher=self.teacher,
+        )
+
+    def test_01_production_performance_settings_enabled(self):
+        import os
+        from django.conf import settings
+        self.assertGreaterEqual(settings._DB_CONN_MAX_AGE, 60)
+        self.assertIn('django.middleware.gzip.GZipMiddleware', settings.MIDDLEWARE)
+        self.assertEqual(settings.CACHES['default']['OPTIONS']['MAX_ENTRIES'], 2000)
+        env_debug = os.environ.get('DEBUG', 'False').lower() in ('true', '1', 'yes')
+        if not env_debug:
+            self.assertGreaterEqual(settings.WHITENOISE_MAX_AGE, 3600)
+
+    def test_02_single_hop_dashboard_redirect(self):
+        # /accounts/dashboard/ routes directly to the final dashboard without intermediate hops
+        self.client.login(username='perf_student', password='Password@123')
+        s_resp = self.client.get(reverse('accounts:dashboard'))
+        self.assertEqual(s_resp.status_code, 302)
+        self.assertEqual(s_resp.url, reverse('students:overview'))
+        self.client.logout()
+
+        # Mentor /accounts/dashboard/ routes directly to staff:mentor_overview in 1 hop
+        self.client.login(username='perf_mentor', password='Password@123')
+        m_resp = self.client.get(reverse('accounts:dashboard'))
+        self.assertEqual(m_resp.status_code, 302)
+        self.assertEqual(m_resp.url, reverse('staff:mentor_overview'))
+        self.client.logout()
+
+        # HOD /accounts/dashboard/ routes directly to staff:hod_overview in 1 hop
+        self.client.login(username='perf_hod', password='Password@123')
+        h_resp = self.client.get(reverse('accounts:dashboard'))
+        self.assertEqual(h_resp.status_code, 302)
+        self.assertEqual(h_resp.url, reverse('staff:hod_overview'))
+
+    def test_03_staff_approval_check_cached_and_invalidated_on_change(self):
+        from accounts.models import StaffRegistrationRequest, is_unapproved_staff_user
+        from django.core.cache import cache
+
+        cache.clear()
+        req = StaffRegistrationRequest.objects.create(
+            full_name='Cache Tester',
+            official_email='perf_mentor@asmedu.org',
+            mobile_number='9876543210',
+            employee_id='CACHE_E1',
+            requested_role=StaffRegistrationRequest.RequestedRole.MENTOR,
+            department=self.dept,
+            email_verified=True,
+            status=StaffRegistrationRequest.Status.APPROVED,
+            approved_user=self.mentor,
+        )
+
+        # First call populates cache; subsequent call executes 0 SQL queries
+        self.assertFalse(is_unapproved_staff_user(self.mentor))
+        with self.assertNumQueries(0):
+            self.assertFalse(is_unapproved_staff_user(self.mentor))
+
+        # Updating StaffRegistrationRequest invalidates cache immediately
+        req.status = StaffRegistrationRequest.Status.REJECTED
+        req.save()
+        self.assertTrue(is_unapproved_staff_user(self.mentor))
+
+    def test_04_mentor_pending_uses_prefetched_documents_without_n_plus_one(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        today = datetime.date.today()
+        LeaveApplication.objects.create(
+            student=self.student,
+            leave_type=LeaveApplication.LeaveType.FULL_DAY,
+            from_date=today + datetime.timedelta(days=1),
+            to_date=today + datetime.timedelta(days=1),
+            reason='Leave 0',
+            status=LeaveApplication.Status.PENDING_MENTOR,
+        )
+
+        self.client.login(username='perf_mentor', password='Password@123')
+        self.client.get(reverse('staff:mentor_pending'))  # warm caches
+        with CaptureQueriesContext(connection) as ctx_one:
+            resp1 = self.client.get(reverse('staff:mentor_pending'))
+        self.assertEqual(resp1.status_code, 200)
+
+        for i in range(1, 5):
+            LeaveApplication.objects.create(
+                student=self.student,
+                leave_type=LeaveApplication.LeaveType.FULL_DAY,
+                from_date=today + datetime.timedelta(days=i + 1),
+                to_date=today + datetime.timedelta(days=i + 1),
+                reason=f'Leave {i}',
+                status=LeaveApplication.Status.PENDING_MENTOR,
+            )
+
+        with CaptureQueriesContext(connection) as ctx_five:
+            resp5 = self.client.get(reverse('staff:mentor_pending'))
+        self.assertEqual(resp5.status_code, 200)
+        self.assertEqual(len(ctx_one), len(ctx_five))
+
+

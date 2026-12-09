@@ -58,13 +58,15 @@
                         {{ leave.reason|truncatewords:6 }}
                     </td>
                     <td>
-                        {% if leave.documents.exists %}
+                        {% with doc_count=leave.documents.all|length %}
+                        {% if doc_count %}
                             <span style="color: var(--color-success); font-weight: 600;">
-                                &#128206; Yes ({{ leave.documents.count }})
+                                &#128206; Yes ({{ doc_count }})
                             </span>
                         {% else %}
                             <span style="color: var(--color-gray-500);">None</span>
                         {% endif %}
+                        {% endwith %}
                     </td>
                     <td>{{ leave.created_at|date:"d M Y, h:i A" }}</td>
                     <td>

@@ -77,6 +77,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -92,6 +93,17 @@ try:
     MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 except ImportError:
     pass
+
+# Per-worker in-memory cache with higher capacity for calendar grids, report summaries, and staff auth checks
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'leaveease-default-cache',
+        'OPTIONS': {
+            'MAX_ENTRIES': 2000,
+        },
+    }
+}
 
 ROOT_URLCONF = 'LeaveEase.urls'
 
@@ -117,7 +129,8 @@ WSGI_APPLICATION = 'LeaveEase.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 # ---------------------------------------------------------------------------
 
-_DB_CONN_MAX_AGE = int(os.environ.get('DB_CONN_MAX_AGE', '0'))
+# Reuse warm PostgreSQL connections across requests (health-checked + compatible with PgBouncer)
+_DB_CONN_MAX_AGE = int(os.environ.get('DB_CONN_MAX_AGE', '60'))
 _DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 _DB_ENGINE = os.environ.get('DB_ENGINE', '').strip().lower()
 
@@ -278,8 +291,11 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # WhiteNoise & Private Media Storage configuration
-WHITENOISE_USE_FINDERS = True
+# In production, serve pre-collected compressed staticfiles with 24h browser caching instead of 60s default.
+WHITENOISE_USE_FINDERS = DEBUG or not (STATIC_ROOT / 'staticfiles.json').exists()
+WHITENOISE_AUTOREFRESH = DEBUG
 WHITENOISE_MANIFEST_STRICT = False
+WHITENOISE_MAX_AGE = int(os.environ.get('WHITENOISE_MAX_AGE', '86400' if not DEBUG else '0'))
 
 _SUPABASE_KEY_PRESENT = any(
     os.environ.get(k, '').strip().strip('"').strip("'")
@@ -412,7 +428,7 @@ LOGGING = {
         },
         'staff': {
             'handlers': ['console'],
-            'level': 'WARNING',
+            'level': 'INFO',
         },
         'students': {
             'handlers': ['console'],
@@ -420,6 +436,8 @@ LOGGING = {
         },
     },
 }
+
+LEAVE_EMAIL_NOTIFICATIONS_ENABLED = ('test' not in sys.argv)
 
 # ---------------------------------------------------------------------------
 # Automated Testing Overrides: In-memory SQLite and Isolated Temporary Media

@@ -85,11 +85,13 @@
                     <td>{{ leave.from_date|date:"d M" }} – {{ leave.to_date|date:"d M Y" }}</td>
                     <td>{{ leave.get_leave_type_display }}</td>
                     <td>
-                        {% if leave.documents.exists %}
-                            <span style="color: var(--color-success); font-weight: 600;">&#128206; {{ leave.documents.count }}</span>
+                        {% with doc_count=leave.documents.all|length %}
+                        {% if doc_count %}
+                            <span style="color: var(--color-success); font-weight: 600;">&#128206; {{ doc_count }}</span>
                         {% else %}
                             <span style="color: var(--color-gray-500);">None</span>
                         {% endif %}
+                        {% endwith %}
                     </td>
                     <td><span class="badge badge--pending">Pending Mentor</span></td>
                     <td>

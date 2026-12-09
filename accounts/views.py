@@ -582,28 +582,34 @@ def reset_password_view(request):
 # Dashboards (Role-based dispatch & dedicated views)
 # ---------------------------------------------------------------------------
 
+def _get_direct_dashboard_url_name(user) -> str:
+    """
+    Resolves the final dashboard URL name in a single hop so logins and
+    `/accounts/dashboard/` never chain 2-3 sequential HTTP 302 redirects.
+    """
+    if user.is_hod or (user.is_superuser and not StudentProfile.objects.filter(user=user).exists()):
+        return 'staff:hod_overview'
+    elif user.is_student:
+        return 'students:overview'
+    elif user.is_mentor:
+        return 'staff:mentor_overview'
+    elif user.is_class_teacher:
+        return 'staff:teacher_overview'
+    elif user.is_superuser:
+        return 'admin:index'
+    return 'accounts:profile'
+
+
 @login_required
 def dashboard(request):
     """
-    Central router that redirects each authenticated user to their role-specific dashboard.
+    Central router that redirects each authenticated user directly to their role-specific dashboard.
     Intercepts users requiring permanent password creation and routes to set_password.
     """
     if request.session.get('requires_password_update') or not getattr(request.user, 'is_password_set', True):
         return redirect('accounts:set_password')
 
-    user = request.user
-    if user.is_hod or (user.is_superuser and not StudentProfile.objects.filter(user=user).exists()):
-        return redirect('accounts:hod_dashboard')
-    elif user.is_student:
-        return redirect('accounts:student_dashboard')
-    elif user.is_mentor:
-        return redirect('accounts:mentor_dashboard')
-    elif user.is_class_teacher:
-        return redirect('accounts:class_teacher_dashboard')
-    elif user.is_superuser:
-        return redirect('admin:index')
-
-    return redirect('accounts:profile')
+    return redirect(_get_direct_dashboard_url_name(request.user))
 
 
 @login_required

@@ -1,0 +1,31 @@
+<script>
+(function () {
+    document.querySelectorAll('form[data-leave-decision-form]').forEach(function (form) {
+        var clickedValue = '';
+        form.querySelectorAll('button[name="decision"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                clickedValue = btn.value;
+            });
+        });
+        form.addEventListener('submit', function () {
+            if (form.dataset.submitting === '1') {
+                return false;
+            }
+            form.dataset.submitting = '1';
+            if (clickedValue && !form.querySelector('input[type="hidden"][name="decision"]')) {
+                var hidden = document.createElement('input');
+                hidden.type = 'hidden';
+                hidden.name = 'decision';
+                hidden.value = clickedValue;
+                form.appendChild(hidden);
+            }
+            setTimeout(function () {
+                form.querySelectorAll('button[type="submit"]').forEach(function (b) {
+                    b.disabled = true;
+                    b.style.opacity = '0.7';
+                });
+            }, 0);
+        });
+    });
+})();
+</script>

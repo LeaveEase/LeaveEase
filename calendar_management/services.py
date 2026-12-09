@@ -692,6 +692,17 @@ def get_upcoming_holidays(
     """
     ref = today or timezone.localdate()
     horizon_end = max_date if (max_date and max_date >= ref) else (ref + timedelta(days=365))
+    dept_key = getattr(department, 'pk', None) or 'all'
+    cat_key = (category_filter or 'ALL').strip().upper()
+    cache_ver = get_calendar_cache_version()
+    cache_key = (
+        f'asm_cal_upcoming:{cache_ver}:{dept_key}:{ref.isoformat()}:'
+        f'{horizon_end.isoformat()}:{cat_key}:{limit}'
+    )
+    cached_upcoming = cache.get(cache_key)
+    if cached_upcoming is not None:
+        return list(cached_upcoming)
+
     resolved_map = _resolve_date_entries_for_window(
         ref,
         horizon_end,
@@ -707,6 +718,7 @@ def get_upcoming_holidays(
             upcoming.append(meta)
             if len(upcoming) >= limit:
                 break
+    cache.set(cache_key, upcoming, timeout=300)
     return upcoming
 
 

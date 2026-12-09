@@ -182,7 +182,7 @@
                 </div>
                 {% endif %}
 
-                <form method="post">
+                <form method="post" data-leave-decision-form>
                     {% csrf_token %}
 
                     <div class="form-group">
@@ -206,6 +206,7 @@
                         &#9432; <strong>Workflow Progression:</strong> Approving forwards this request to the student's assigned <strong>Class Teacher</strong> (Stage 2). Rejecting halts the workflow immediately and logs the decision.
                     </p>
                 </form>
+                {% include "staff/leave_records/_decision_double_submit_guard.html" %}
 
             {% else %}
                 <!-- Already Reviewed Notice -->
