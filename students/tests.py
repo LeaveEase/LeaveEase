@@ -2,6 +2,7 @@ import datetime
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from accounts.models import Department, User
 from attendance.models import AttendanceRecord
 from leave_management.forms import LeaveApplicationForm
@@ -438,8 +439,11 @@ class StudentDashboardAndLeaveApplicationTests(TestCase):
         hod_user = User.objects.create_user(
             username='wf_hod', password='Password@123', role=User.Role.HOD, first_name='HOD', last_name='MCA', is_staff=True
         )
-        today = datetime.date.today()
+        today = timezone.localdate()
         holiday_d = today + datetime.timedelta(days=2)
+        # Ensure holiday_d and holiday_d + 1 are both non-Sunday weekdays so one is always a Teaching Day
+        while holiday_d.weekday() >= 5 or (holiday_d + datetime.timedelta(days=1)).weekday() == 6:
+            holiday_d += datetime.timedelta(days=1)
         AcademicCalendar.objects.create(
             calendar_date=holiday_d,
             day_type=AcademicCalendar.DayType.HOLIDAY,

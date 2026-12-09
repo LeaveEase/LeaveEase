@@ -129,10 +129,19 @@ WSGI_APPLICATION = 'LeaveEase.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 # ---------------------------------------------------------------------------
 
-# Reuse warm PostgreSQL connections across requests (health-checked + compatible with PgBouncer)
-_DB_CONN_MAX_AGE = int(os.environ.get('DB_CONN_MAX_AGE', '60'))
+# Close connections cleanly after every HTTP request by default so Supabase Session Pooler
+# (port 5432, pool_size=15) never exhausts slots across concurrent Vercel functions (EMAXCONNSESSION).
+_DB_CONN_MAX_AGE = int(os.environ.get('DB_CONN_MAX_AGE', '0'))
 _DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 _DB_ENGINE = os.environ.get('DB_ENGINE', '').strip().lower()
+
+
+def _resolve_pg_conn_max_age(pg_host: str, pg_port: str | int, configured_max_age: int) -> int:
+    """Enforce CONN_MAX_AGE=0 for Supabase Session Mode Pooler (port 5432) to avoid EMAXCONNSESSION."""
+    host_l = (pg_host or '').lower()
+    if 'pooler.supabase.com' in host_l and str(pg_port or 5432) == '5432':
+        return 0
+    return max(0, int(configured_max_age))
 
 if _DATABASE_URL:
     from urllib.parse import parse_qs, unquote, urlparse
@@ -147,6 +156,8 @@ if _DATABASE_URL:
             or os.environ.get('DB_SSLMODE', 'require')
         ).strip()
         _pg_host = _db_url.hostname or 'localhost'
+        _pg_port = str(_db_url.port or 5432)
+        _pg_conn_max_age = _resolve_pg_conn_max_age(_pg_host, _pg_port, _DB_CONN_MAX_AGE)
         _pg_options = {
             'connect_timeout': 5,
             'prepare_threshold': None,
@@ -161,9 +172,9 @@ if _DATABASE_URL:
                 'USER': unquote(_db_url.username or 'postgres'),
                 'PASSWORD': unquote(_db_url.password or ''),
                 'HOST': _pg_host,
-                'PORT': str(_db_url.port or 5432),
-                'CONN_MAX_AGE': _DB_CONN_MAX_AGE,
-                'CONN_HEALTH_CHECKS': True,
+                'PORT': _pg_port,
+                'CONN_MAX_AGE': _pg_conn_max_age,
+                'CONN_HEALTH_CHECKS': _pg_conn_max_age > 0,
                 'DISABLE_SERVER_SIDE_CURSORS': True,
                 'OPTIONS': _pg_options,
             }

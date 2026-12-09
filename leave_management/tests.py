@@ -1548,7 +1548,18 @@ class PerformanceOptimizationTests(TestCase):
     def test_01_production_performance_settings_enabled(self):
         import os
         from django.conf import settings
-        self.assertGreaterEqual(settings._DB_CONN_MAX_AGE, 60)
+        from LeaveEase.settings import _resolve_pg_conn_max_age
+
+        # Default CONN_MAX_AGE=0 & Supabase Session Pooler (port 5432) strictly forces 0
+        self.assertEqual(settings._DB_CONN_MAX_AGE, 0)
+        self.assertEqual(
+            _resolve_pg_conn_max_age('aws-1-ap-southeast-1.pooler.supabase.com', '5432', 60),
+            0,
+        )
+        self.assertEqual(
+            _resolve_pg_conn_max_age('aws-1-ap-southeast-1.pooler.supabase.com', '6543', 60),
+            60,
+        )
         self.assertIn('django.middleware.gzip.GZipMiddleware', settings.MIDDLEWARE)
         self.assertEqual(settings.CACHES['default']['OPTIONS']['MAX_ENTRIES'], 2000)
         env_debug = os.environ.get('DEBUG', 'False').lower() in ('true', '1', 'yes')
