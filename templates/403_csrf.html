@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Session Security Refresh Required – LeaveEase{% endblock %}
+
+{% block body %}
+<div class="auth-page">
+    <div class="auth-card" style="text-align: center;">
+        <div style="margin-bottom: 12px;">
+            <img src="{% static 'images/asm_logo.png' %}" alt="ASM Institution" style="max-height: 64px; width: auto; margin: 0 auto;">
+        </div>
+        <h2 class="auth-card__title" style="color: #0f2b4c;">Security Session Refreshed</h2>
+        <p style="color: var(--color-gray-700); margin: 12px 0 22px 0; font-size: 0.94rem; line-height: 1.5;">
+            Your previous form token expired or your session changed while this page was open.
+            Please reload the page to submit with a fresh security token.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+            <a href="{{ retry_url }}" class="btn btn--primary btn--block">
+                Reload &amp; Continue
+            </a>
+            <a href="{% url 'accounts:login' %}" class="btn btn--outline btn--block">
+                Go to Login Page
+            </a>
+        </div>
+    </div>
+</div>
+{% endblock %}

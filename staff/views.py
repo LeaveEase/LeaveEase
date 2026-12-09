@@ -2090,13 +2090,18 @@ def hod_staff_lifecycle(request, pk, action):
 @login_required
 def staff_photo_view(request, pk):
     """Protected staff profile photograph endpoint for authenticated institutional users."""
-    staff_profile = get_object_or_404(StaffProfile, pk=pk)
+    staff_profile = get_object_or_404(StaffProfile.objects.select_related('user'), pk=pk)
+    initials = (
+        f"{(staff_profile.user.first_name or '')[:1]}"
+        f"{(staff_profile.user.last_name or '')[:1]}"
+    ).strip() or (staff_profile.user.username or 'F')[:2]
     return build_protected_file_response(
         staff_profile.profile_photo,
         default_mime='image/jpeg',
         not_found_message='Staff photograph not found.',
         cache_max_age=3600,
         request=request,
+        fallback_initials=initials,
     )
 
 

@@ -479,7 +479,7 @@ def student_photo_view(request, pk):
     """
     Protected student profile photograph endpoint enforcing strict object-level access control.
     """
-    target_profile = get_object_or_404(StudentProfile, pk=pk)
+    target_profile = get_object_or_404(StudentProfile.objects.select_related('user'), pk=pk)
 
     is_owner = (
         request.user.role == User.Role.STUDENT
@@ -500,12 +500,17 @@ def student_photo_view(request, pk):
     if not (is_owner or is_assigned_staff or is_hod_or_admin):
         return HttpResponseForbidden('You do not have permission to view this photograph.')
 
+    initials = (
+        f"{(target_profile.user.first_name or '')[:1]}"
+        f"{(target_profile.user.last_name or '')[:1]}"
+    ).strip() or (target_profile.user.username or 'S')[:2]
     return build_protected_file_response(
         target_profile.profile_photo,
         default_mime='image/jpeg',
         not_found_message='Profile photograph not found.',
         cache_max_age=3600,
         request=request,
+        fallback_initials=initials,
     )
 
 

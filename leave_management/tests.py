@@ -1649,4 +1649,38 @@ class PerformanceOptimizationTests(TestCase):
         self.assertEqual(resp5.status_code, 200)
         self.assertEqual(len(ctx_one), len(ctx_five))
 
+    def test_05_login_never_cached_and_branded_csrf_recovery(self):
+        from django.conf import settings
+        from django.test import Client
+
+        self.assertEqual(settings.CSRF_FAILURE_VIEW, 'core.views.csrf_failure_view')
+        login_get = self.client.get(reverse('accounts:login'))
+        self.assertEqual(login_get.status_code, 200)
+        self.assertIn('no-store', login_get.get('Cache-Control', ''))
+
+        csrf_client = Client(enforce_csrf_checks=True)
+        bad_post = csrf_client.post(reverse('accounts:login'), {
+            'username': 'perf_student@asmedu.org',
+            'password': 'Password@123',
+        })
+        self.assertEqual(bad_post.status_code, 403)
+        self.assertContains(bad_post, 'Security Session Refreshed', status_code=403)
+        self.assertContains(bad_post, reverse('accounts:login'), status_code=403)
+
+    def test_06_missing_legacy_photo_serves_initials_svg_instead_of_404(self):
+        self.client.login(username='perf_hod', password='Password@123')
+
+        # Profile with no photo assigned still returns 404
+        empty_resp = self.client.get(reverse('students:student_photo', kwargs={'pk': self.student.pk}))
+        self.assertEqual(empty_resp.status_code, 404)
+
+        # Profile with a legacy path whose backing binary vanished returns 200 SVG monogram fallback
+        StudentProfile.objects.filter(pk=self.student.pk).update(
+            profile_photo='profile_photos/students/2026/12/vanished_legacy_photo.jpg'
+        )
+        svg_resp = self.client.get(reverse('students:student_photo', kwargs={'pk': self.student.pk}))
+        self.assertEqual(svg_resp.status_code, 200)
+        self.assertEqual(svg_resp.get('Content-Type'), 'image/svg+xml')
+        self.assertIn(b'>PS<', svg_resp.content)
+
 

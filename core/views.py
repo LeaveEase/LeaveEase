@@ -11,9 +11,13 @@ Views:
 - terms_view: Terms and conditions statement.
 """
 
+import logging
 from django.contrib import messages
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from .forms import ContactForm
+
+logger = logging.getLogger(__name__)
 
 
 def home_view(request):
@@ -84,4 +88,14 @@ def terms_view(request):
     Public Terms and Conditions page.
     """
     return render(request, 'public/terms.html', {'active_nav': 'terms'})
+
+
+def csrf_failure_view(request, reason=''):
+    """
+    Renders a clean ASM LeaveEase recovery page on stale/missing CSRF submissions
+    while preserving strict HTTP 403 rejection.
+    """
+    logger.warning("CSRF verification failed on %s: %s", request.path, reason)
+    retry_url = request.get_full_path() if request.method == 'POST' and request.path else reverse('accounts:login')
+    return render(request, '403_csrf.html', {'retry_url': retry_url, 'reason': reason}, status=403)
 

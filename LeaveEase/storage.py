@@ -29,8 +29,9 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import Storage
 from django.db import IntegrityError, transaction
-from django.http import FileResponse, Http404, HttpResponseNotModified
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotModified
 from django.utils.deconstruct import deconstructible
+from django.utils.html import escape as html_escape
 
 logger = logging.getLogger(__name__)
 
@@ -330,6 +331,26 @@ class SupabaseStorage(Storage):
         return f'{media_url.rstrip("/")}/{clean_name}'
 
 
+def build_initials_svg_response(initials: str, *, cache_max_age: int = 300) -> HttpResponse:
+    """
+    Generates a crisp institutional SVG monogram avatar when a profile references a legacy
+    photo path whose backing file is no longer present in storage.
+    """
+    clean = ''.join(ch for ch in (initials or 'U').upper() if ch.isalnum())[:2] or 'U'
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">'
+        '<rect width="120" height="120" rx="16" fill="#0f2b4c"/>'
+        '<circle cx="60" cy="60" r="52" fill="#1d4e89"/>'
+        f'<text x="60" y="73" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" '
+        f'font-size="42" font-weight="700" fill="#ffffff">{html_escape(clean)}</text>'
+        '</svg>'
+    )
+    resp = HttpResponse(svg, content_type='image/svg+xml')
+    if cache_max_age > 0:
+        resp['Cache-Control'] = f'private, max-age={cache_max_age}'
+    return resp
+
+
 def build_protected_file_response(
     field_file,
     *,
@@ -339,6 +360,7 @@ def build_protected_file_response(
     filename: str | None = None,
     cache_max_age: int = 0,
     request=None,
+    fallback_initials: str | None = None,
 ):
     """
     Stream a Django FieldFile/ImageFieldFile through FileResponse using Django's active
@@ -361,6 +383,9 @@ def build_protected_file_response(
     try:
         file_handle = field_file.open('rb')
     except (FileNotFoundError, OSError) as exc:
+        if fallback_initials:
+            logger.info("Serving initials avatar fallback for missing storage file: %s", field_file.name)
+            return build_initials_svg_response(fallback_initials, cache_max_age=300)
         raise Http404(not_found_message) from exc
 
     kwargs = {'content_type': mime_type or default_mime}

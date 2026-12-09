@@ -24,6 +24,7 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 
 from .decorators import role_required
 from .forms import (
@@ -55,6 +56,7 @@ def get_client_ip(request):
 # Authentication: Login (Unified Standard Password & First-Time Brevo OTP)
 # ---------------------------------------------------------------------------
 
+@never_cache
 def login_view(request):
     """
     Unified Login View:
@@ -118,6 +120,7 @@ def logout_view(request):
 # Check Email & Student OTP Verification Page
 # ---------------------------------------------------------------------------
 
+@never_cache
 def check_email_view(request):
     """
     Check Email instructions and OTP verification page following Student registration.
@@ -267,6 +270,7 @@ def complete_registration_view(request):
     return redirect('accounts:register')
 
 
+@never_cache
 def register_student(request):
     """
     Public Student Registration Page (ASM Institution).
@@ -309,6 +313,7 @@ def register_student(request):
     return render(request, 'accounts/register_student.html', {'form': form})
 
 
+@never_cache
 def register_staff(request):
     """
     Public Staff Registration Page (ASM Institution).
@@ -390,6 +395,7 @@ def register_staff(request):
     })
 
 
+@never_cache
 def verify_staff_otp_view(request):
     """
     Verifies the 6-digit Brevo OTP for a public staff registration request.
@@ -477,6 +483,7 @@ def verify_staff_otp_view(request):
     })
 
 
+@never_cache
 @login_required
 def set_password_view(request):
     """
@@ -519,6 +526,7 @@ def set_password_view(request):
 update_password_view = set_password_view
 
 
+@never_cache
 def forgot_password_view(request):
     """
     Forgot Password Step 1: User submits email to receive a password reset OTP.
@@ -553,6 +561,7 @@ def forgot_password_view(request):
     return render(request, 'accounts/forgot_password.html', {'form': form})
 
 
+@never_cache
 def reset_password_view(request):
     """
     Forgot Password Step 2: User verifies reset OTP and updates their password.
