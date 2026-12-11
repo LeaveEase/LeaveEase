@@ -1473,8 +1473,16 @@ def hod_overview(request):
         staff_qs = staff_qs.filter(staff_profile__department=dept)
     total_staff = staff_qs.count()
 
-    # Official declared holidays count
-    calendar_events_count = get_holidays_queryset(dept if not request.user.is_superuser else None).count()
+    # Official declared holidays count (cached under calendar cache version)
+    from django.core.cache import cache as _staff_cache
+    from calendar_management.models import get_calendar_cache_version
+    _cal_ver = get_calendar_cache_version()
+    _cal_dept = dept if not request.user.is_superuser else None
+    _cal_cnt_key = f"hod_cal_cnt:{_cal_ver}:{getattr(_cal_dept, 'pk', None) or 'all'}"
+    calendar_events_count = _staff_cache.get(_cal_cnt_key)
+    if calendar_events_count is None:
+        calendar_events_count = get_holidays_queryset(_cal_dept).count()
+        _staff_cache.set(_cal_cnt_key, calendar_events_count, timeout=300)
 
     # Pending staff registration approvals
     staff_req_qs = StaffRegistrationRequest.objects.filter(

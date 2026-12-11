@@ -127,24 +127,48 @@ def parse_calendar_month_year(raw_month, raw_year, *, default_date: Optional[dat
 
 
 def get_user_department(user):
-    """Safely resolves department from StaffProfile or StudentProfile."""
+    """Safely resolves department from StaffProfile or StudentProfile in at most 1 query."""
     if not user or not getattr(user, 'pk', None):
         return None
-    if hasattr(user, 'staff_profile'):
-        try:
-            sp = user.staff_profile
-            if sp and sp.department_id:
-                return sp.department
-        except Exception:
-            pass
-    if hasattr(user, 'student_profile'):
-        try:
-            stp = user.student_profile
-            if stp and stp.department_id:
-                return stp.department
-        except Exception:
-            pass
-    return None
+    if hasattr(user, '_cached_user_dept'):
+        return user._cached_user_dept
+
+    dept = None
+    role = getattr(user, 'role', '')
+    if role == 'STUDENT':
+        from students.models import StudentProfile
+        stp = (
+            StudentProfile.objects
+            .select_related('department')
+            .only('id', 'department_id', 'department__id', 'department__name', 'department__code')
+            .filter(user_id=user.pk)
+            .first()
+        )
+        dept = stp.department if stp and stp.department_id else None
+    else:
+        from staff.models import StaffProfile
+        sp = (
+            StaffProfile.objects
+            .select_related('department')
+            .only('id', 'department_id', 'department__id', 'department__name', 'department__code')
+            .filter(user_id=user.pk)
+            .first()
+        )
+        if sp and sp.department_id:
+            dept = sp.department
+        elif getattr(user, 'is_superuser', False) or not role:
+            from students.models import StudentProfile
+            stp = (
+                StudentProfile.objects
+                .select_related('department')
+                .only('id', 'department_id', 'department__id', 'department__name', 'department__code')
+                .filter(user_id=user.pk)
+                .first()
+            )
+            dept = stp.department if stp and stp.department_id else None
+
+    user._cached_user_dept = dept
+    return dept
 
 
 def get_holiday_display_name(entry: AcademicCalendar) -> str:
@@ -513,6 +537,7 @@ def build_month_calendar_grid(
     today: Optional[date] = None,
     selected_date: Optional[date] = None,
     category_filter: str = 'ALL',
+    pre_resolved_map: Optional[dict[date, dict]] = None,
 ) -> dict:
     """
     Builds a Monday-to-Sunday monthly calendar structure for ASM Institution
@@ -548,9 +573,12 @@ def build_month_calendar_grid(
     first_of_month = date(year, month, 1)
     last_of_month = date(year, month, calendar.monthrange(year, month)[1])
 
-    resolved_map = _resolve_date_entries_for_window(
-        grid_start, grid_end, department=department, category_filter=cat_key
-    )
+    if pre_resolved_map is not None and grid_start in pre_resolved_map and grid_end in pre_resolved_map:
+        resolved_map = pre_resolved_map
+    else:
+        resolved_map = _resolve_date_entries_for_window(
+            grid_start, grid_end, department=department, category_filter=cat_key
+        )
 
     weeks = []
     teaching_days_in_month = 0
@@ -684,6 +712,7 @@ def get_upcoming_holidays(
     limit: int = 5,
     category_filter: str = 'ALL',
     max_date: Optional[date] = None,
+    pre_resolved_map: Optional[dict[date, dict]] = None,
 ) -> list[dict]:
     """
     Returns the next `limit` upcoming official holiday dates starting from `today`,
@@ -703,12 +732,15 @@ def get_upcoming_holidays(
     if cached_upcoming is not None:
         return list(cached_upcoming)
 
-    resolved_map = _resolve_date_entries_for_window(
-        ref,
-        horizon_end,
-        department=department,
-        category_filter=category_filter,
-    )
+    if pre_resolved_map is not None and ref in pre_resolved_map and horizon_end in pre_resolved_map:
+        resolved_map = pre_resolved_map
+    else:
+        resolved_map = _resolve_date_entries_for_window(
+            ref,
+            horizon_end,
+            department=department,
+            category_filter=category_filter,
+        )
     upcoming = []
     total_days = (horizon_end - ref).days
     for offset in range(total_days + 1):
@@ -743,6 +775,23 @@ def build_student_calendar_payload(
     target_year, target_month = target_ym
     is_current_slot = (target_ym == cur_ym)
     slot = 'current' if is_current_slot else 'next'
+    _, allowed_end = get_student_allowed_date_range(today=ref)
+
+    dept_key = getattr(department, 'pk', None) or 'all'
+    cat_key = (category_filter or 'ALL').strip().upper()
+    cache_ver = get_calendar_cache_version()
+    grid_cached = cache.get(f'asm_cal_grid:{cache_ver}:{dept_key}:{target_year}:{target_month}:{cat_key}:{ref.isoformat()}') is not None
+    up_cached = cache.get(f'asm_cal_upcoming:{cache_ver}:{dept_key}:{ref.isoformat()}:{allowed_end.isoformat()}:{cat_key}:5') is not None
+
+    combined_map = None
+    if not grid_cached and not up_cached:
+        raw_weeks = calendar.Calendar(firstweekday=calendar.MONDAY).monthdatescalendar(target_year, target_month)
+        combined_map = _resolve_date_entries_for_window(
+            min(raw_weeks[0][0], ref),
+            max(raw_weeks[-1][-1], allowed_end),
+            department=department,
+            category_filter=cat_key,
+        )
 
     grid = build_month_calendar_grid(
         target_year,
@@ -751,15 +800,16 @@ def build_student_calendar_payload(
         today=ref,
         selected_date=selected_date,
         category_filter=category_filter,
+        pre_resolved_map=combined_map,
     )
 
-    _, allowed_end = get_student_allowed_date_range(today=ref)
     upcoming = get_upcoming_holidays(
         today=ref,
         department=department,
         limit=5,
         category_filter=category_filter,
         max_date=allowed_end,
+        pre_resolved_map=combined_map,
     )
 
     holidays_in_month = []

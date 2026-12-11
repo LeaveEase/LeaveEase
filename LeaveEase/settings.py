@@ -38,20 +38,26 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
         'ALLOWED_HOSTS',
-        'localhost,127.0.0.1,.vercel.app'
+        'localhost,127.0.0.1,.vercel.app,.leaveease.site'
     ).split(',')
     if host.strip()
 ]
+for _custom_host in ('.leaveease.site', 'leaveease.site', 'www.leaveease.site'):
+    if _custom_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_custom_host)
 
 # CSRF trusted origins for HTTPS deployments (e.g. Vercel)
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
     for origin in os.environ.get(
         'CSRF_TRUSTED_ORIGINS',
-        'https://*.vercel.app'
+        'https://*.vercel.app,https://leaveease.site,https://www.leaveease.site'
     ).split(',')
     if origin.strip()
 ]
+for _custom_origin in ('https://leaveease.site', 'https://www.leaveease.site'):
+    if _custom_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_custom_origin)
 
 # ---------------------------------------------------------------------------
 # Application definition
@@ -104,6 +110,10 @@ CACHES = {
         },
     }
 }
+
+# Use cached_db sessions so warm serverless workers read active sessions from memory (0 SQL)
+# while writes stay persisted in PostgreSQL across container recycles.
+SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
 
 ROOT_URLCONF = 'LeaveEase.urls'
 

@@ -11,9 +11,12 @@ dashboard metric card, inline chart, and exported document.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+import json
 from typing import Iterable
 
+from django.core.cache import cache
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -228,9 +231,38 @@ def build_report_charts(report_data: dict, *, is_three_month: bool = False) -> l
     """
     Generates all standardized institutional charts directly from report_data['summary']
     so HTML dashboards and Word (.docx) reports always match identically.
+    Caches rendered PNG chart entries briefly per metrics signature to speed up report views.
     """
     s = report_data['summary']
     period_str = f"{report_data['period_start'].strftime('%d %b %Y')} to {report_data['period_end'].strftime('%d %b %Y')}"
+    sig_payload = json.dumps(
+        {
+            'p': period_str,
+            '3m': is_three_month,
+            'tot': s.get('submitted_total'),
+            'app': s.get('submitted_approved'),
+            'rej': s.get('submitted_rejected'),
+            'pen': s.get('submitted_pending'),
+            'ma': s.get('mentor_approved'),
+            'mr': s.get('mentor_rejected'),
+            'pm': s.get('submitted_pending_mentor'),
+            'ta': s.get('teacher_approved'),
+            'tr': s.get('teacher_rejected'),
+            'pt': s.get('submitted_pending_teacher'),
+            'ha': s.get('hod_approved'),
+            'hr': s.get('hod_rejected'),
+            'ph': s.get('submitted_pending_hod'),
+            'mb': s.get('monthly_breakdown', []),
+            'tp': s.get('trend_points', []),
+            'slb': s.get('student_leave_breakdown', [])[:8],
+        },
+        default=str,
+        sort_keys=True,
+    )
+    chart_cache_key = f"leave_charts_v1:{hashlib.md5(sig_payload.encode('utf-8')).hexdigest()}"
+    cached_charts = cache.get(chart_cache_key)
+    if cached_charts is not None:
+        return [dict(item) for item in cached_charts]
 
     charts: list[dict] = []
 
@@ -318,4 +350,5 @@ def build_report_charts(report_data: dict, *, is_three_month: bool = False) -> l
         )
         charts.append(_to_png_entry('student_leave_days', 'Student-Wise Leave-Day Analysis', period_str, img_students))
 
+    cache.set(chart_cache_key, charts, timeout=120)
     return charts

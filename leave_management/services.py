@@ -134,16 +134,26 @@ def get_three_month_sequence(start_year: int, start_month: int) -> list[dict]:
     return months
 
 
-def get_year_choices(base_qs=None) -> list[int]:
+def get_year_choices(base_qs=None, *, cache_scope_key: str = '') -> list[int]:
     """Builds a sorted list of selectable years covering existing records and current/next year."""
     current_year = timezone.localdate().year
+    cache_ver = get_report_cache_version()
+    if cache_scope_key:
+        ck = f"leave_yr_choices:{cache_ver}:{cache_scope_key}"
+        cached = cache.get(ck)
+        if cached is not None:
+            return list(cached)
+
     years = {current_year - 1, current_year, current_year + 1}
     if base_qs is not None:
         for dt in base_qs.dates('created_at', 'year'):
             years.add(dt.year)
         for dt in base_qs.dates('from_date', 'year'):
             years.add(dt.year)
-    return sorted(years, reverse=True)
+    result = sorted(years, reverse=True)
+    if cache_scope_key:
+        cache.set(ck, result, timeout=120)
+    return result
 
 
 def _aware_datetime_range(start_d: date, end_d: date) -> tuple[datetime, datetime]:
@@ -210,10 +220,16 @@ def format_days_value(val: Decimal | float | int) -> str:
 # ---------------------------------------------------------------------------
 
 def resolve_hod_department(user: User):
-    """Returns the Department attached to an HOD user's StaffProfile, if any."""
+    """Returns the Department attached to an HOD user's StaffProfile, memoized per request user."""
+    if not user or not getattr(user, 'pk', None):
+        return None
+    if hasattr(user, '_cached_hod_dept'):
+        return user._cached_hod_dept
     from staff.models import StaffProfile
     profile = StaffProfile.objects.select_related('department').filter(user=user).first()
-    return profile.department if profile and profile.department else None
+    dept = profile.department if profile and profile.department else None
+    user._cached_hod_dept = dept
+    return dept
 
 
 def get_role_scoped_applications(user: User, scope: str, *, department_id: Optional[str] = None):
@@ -1242,13 +1258,17 @@ def build_period_leave_report(
         else ([hod_dept] if hod_dept else [])
     )
 
-    division_choices = list(
-        get_role_scoped_students(user, scope, department_id=department_id)
-        .exclude(section='')
-        .values_list('section', flat=True)
-        .distinct()
-        .order_by('section')
-    )
+    div_cache_key = f"leave_div_choices:{cache_ver}:{scope}:{user.pk}:{department_id or 'all'}"
+    division_choices = cache.get(div_cache_key)
+    if division_choices is None:
+        division_choices = list(
+            get_role_scoped_students(user, scope, department_id=department_id)
+            .exclude(section='')
+            .values_list('section', flat=True)
+            .distinct()
+            .order_by('section')
+        )
+        cache.set(div_cache_key, division_choices, timeout=120)
 
     report_scope_code = (
         MonthlyLeaveReportSubmission.ReportScope.THREE_MONTH
@@ -1275,7 +1295,7 @@ def build_period_leave_report(
         'records': rows,
         'page_obj': page_obj,
         'filtered_count': filtered_count,
-        'year_choices': get_year_choices(scoped_base),
+        'year_choices': get_year_choices(scoped_base, cache_scope_key=f"{scope}:{user.pk}:{department_id or 'all'}"),
         'month_choices': MONTH_CHOICES,
         'departments': departments,
         'can_filter_department': scope == 'HOD' and (user.is_superuser or hod_dept is None),
